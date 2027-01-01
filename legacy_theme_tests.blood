@@ -1,0 +1,927 @@
+namespace tailwind
+
+// Tailwind's own tests of the legacy `theme(…)` paths (`css-functions.test.ts`'s "theme(…)", its
+// "resolves paths ending with a 1" and "upgrades to a full JS compat theme lookup"), and cases
+// of `compat/`'s tests with the path in the stylesheet instead of a plugin or config: each
+// stylesheet's CSS as Tailwind 4.3.5's `build` gives it (before `optimize`), or the error it
+// throws.
+
+/// What the port builds for `classes` with stylesheet `css`, or `(error: …)`.
+priv fn lt_built(css: str, classes: Vec<str>) -> str {
+    match try tailwind.Compiler.new(css) {
+        .Ok(c) => c.build(classes),
+        .Err(tailwind.BadCss { reason }) => "(error: ${reason})",
+    }
+}
+
+/// Whether the port builds `want` for `classes` with `css`; shows both when it doesn't.
+priv fn lt_expect(css: str, classes: Vec<str>, want: str) -> bool {
+    let got = lt_built(css, classes)
+    if got != want { let _ = dbg("--- css:\n${css}\n--- want:\n${want}\n--- got:\n${got}") }
+    got == want
+}
+
+test "legacy theme: theme(colors.red.500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.500);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme('colors.red.500')" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme('colors.red.500');
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors[red]500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors[red]500);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors[red].500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors[red].500);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors[red][500])" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors[red][500]);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors[red].[500])" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors[red].[500]);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors.red.500/75%)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.500/75%);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, #f00 75%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme(colors.red.500 / 75%)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.500 / 75%);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, #f00 75%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme('colors.red.500 / 75%')" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme('colors.red.500 / 75%');
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, #f00 75%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme(colors.red.500/var(--opacity))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.500/var(--opacity));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, #f00 var(--opacity), transparent);
+  }
+}
+"##)
+}
+
+test "legacy theme: theme(colors.red.500/var(--opacity,50%))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.500/var(--opacity,50%));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, #f00 var(--opacity,50%), transparent);
+  }
+}
+"##)
+}
+
+test "legacy theme: theme(spacing.12)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --spacing-12: 3rem;
+}
+.space-on-the-left {
+  margin-left: theme(spacing.12);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.space-on-the-left {
+  margin-left: 3rem;
+}
+"##)
+}
+
+test "legacy theme: theme(spacing[2.5])" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --spacing-2_5: 0.625rem;
+}
+.space-on-the-left {
+  margin-left: theme(spacing[2.5]);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.space-on-the-left {
+  margin-left: 0.625rem;
+}
+"##)
+}
+
+test "legacy theme: calc(100vh - theme(spacing[2.5]))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --spacing-2_5: 0.625rem;
+}
+.space-on-the-left {
+  margin-left: calc(100vh - theme(spacing[2.5]));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.space-on-the-left {
+  margin-left: calc(100vh - 0.625rem);
+}
+"##)
+}
+
+test "legacy theme: theme(borderRadius.lg)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --radius-lg: 0.5rem;
+}
+.radius {
+  border-radius: theme(borderRadius.lg);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.radius {
+  border-radius: 0.5rem;
+}
+"##)
+}
+
+test "legacy theme: for v3 compatibility: theme(blur.DEFAULT)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --blur: 8px;
+}
+.default-blur {
+  filter: blur(theme(blur.DEFAULT));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.default-blur {
+  filter: blur(8px);
+}
+"##)
+}
+
+test "legacy theme: for v3 compatibility: theme(fontSize.xs[1].lineHeight)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --text-xs: 1337.75rem;
+  --text-xs--line-height: 1337rem;
+}
+.text {
+  font-size: theme(fontSize.xs);
+  line-height: theme(fontSize.xs[1].lineHeight);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.text {
+  font-size: 1337.75rem;
+  line-height: 1337rem;
+}
+"##)
+}
+
+test "legacy theme: for v3 compatibility: theme(fontFamily.sans) (css)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme default reference {
+  --font-family-sans:
+    -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Noto Sans,
+    Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol,
+    Noto Color Emoji;
+}
+.fam {
+  font-family: theme(fontFamily.sans);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.fam {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+"##)
+}
+
+test "legacy theme: for v3 compatibility: theme(fontFamily.sans) (config), with no config" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".fam {
+  font-family: theme(fontFamily.sans);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.fam {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+"##)
+}
+
+test "legacy theme: theme(colors.unknown.500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".red {
+  color: theme(colors.unknown.500);
+}
+"##, classes, r##"(error: Could not resolve value for theme function: `theme(colors.unknown.500)`. Consider checking if the path is correct or provide a fallback value to silence this error.)"##)
+}
+
+test "legacy theme: theme(colors.red.unknown / 50%, #f00)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".red {
+  color: theme(colors.red.unknown / 50%, #f00);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(colors.red.unknown / 75%, theme(colors.red.500 / 25%))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(colors.red.unknown / 75%, theme(colors.red.500 / 25%));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, #f00 25%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme(fontFamily.unknown, Helvetica Neue, Helvetica, sans-serif)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".fam {
+  font-family: theme(fontFamily.unknown, Helvetica Neue, Helvetica, sans-serif);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.fam {
+  font-family: Helvetica Neue, Helvetica, sans-serif;
+}
+"##)
+}
+
+test "legacy theme: theme(\\n\\tfontFamily.unknown,\\n\\tHelvetica Neue,\\n\\tHelvetica,\\n\\tsans-serif\\n)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".fam {
+  font-family: theme(
+    fontFamily.unknown,
+    Helvetica Neue,
+    Helvetica,
+    sans-serif
+  );
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.fam {
+  font-family: Helvetica Neue, Helvetica, sans-serif;
+}
+"##)
+}
+
+test "legacy theme: recursive: can reference theme inside @theme" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+  --color-foo: theme(colors.red.500);
+}
+.red {
+  color: theme(colors.foo);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: recursive: can reference theme inside @theme and stack opacity" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+  --color-foo: theme(colors.red.500 / 50%);
+}
+.red {
+  color: theme(colors.foo / 50%);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, color-mix(in oklab, #f00 50%, transparent) 50%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme(--color-red-500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(--color-red-500);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: theme(--color-red-500 / 50%)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme(--color-red-500 / 50%);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: color-mix(in oklab, #f00 50%, transparent);
+}
+"##)
+}
+
+test "legacy theme: theme(\"--color-red-500\")" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-red-500: #f00;
+}
+.red {
+  color: theme("--color-red-500");
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.red {
+  color: #f00;
+}
+"##)
+}
+
+test "legacy theme: resolving --default lookups: theme(blur)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --blur: 8px;
+}
+.blur {
+  filter: blur(theme(blur));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.blur {
+  filter: blur(8px);
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(fontFamily.sans)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(fontFamily.sans);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(maxWidth.xs)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(maxWidth.xs);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: 20rem;
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(transitionTimingFunction.in-out)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(transitionTimingFunction.in-out);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: cubic-bezier(0.4, 0, 0.2, 1);
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(letterSpacing.wide)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(letterSpacing.wide);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: 0.025em;
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(lineHeight.tight)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(lineHeight.tight);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: 1.25;
+}
+"##)
+}
+
+test "legacy theme: with the default theme: theme(backgroundColor.red.500)" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.custom {
+  --custom-value: theme(backgroundColor.red.500);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.custom {
+  --custom-value: oklch(63.7% 0.237 25.331);
+}
+"##)
+}
+
+test "legacy theme: in candidates: sm:[--color:theme(colors.red[500])]" {
+    let classes: Vec<str> = [r##"sm:[--color:theme(colors.red[500])]"##]
+    assert lt_expect(r##"@tailwind utilities;
+@theme {
+  --breakpoint-sm: 40rem;
+  --color-red-500: #f00;
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@media (width >= 40rem) {
+  .sm\:\[--color\:theme\(colors\.red\[500\]\)\] {
+    --color: #f00;
+  }
+}
+"##)
+}
+
+test "legacy theme: in candidates: values that don't exist don't produce candidates" {
+    let classes: Vec<str> = [r##"rounded-[theme(--radius-sm)]"##, r##"rounded-[theme(i.do.not.exist)]"##, r##"rounded-[theme(--i-do-not-exist)]"##]
+    assert lt_expect(r##"@tailwind utilities;
+@theme reference {
+  --radius-sm: 2rem;
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.rounded-\[theme\(--radius-sm\)\] {
+  border-radius: 2rem;
+}
+"##)
+}
+
+test "legacy theme: in candidates: nothing for values that don't exist" {
+    let classes: Vec<str> = [r##"rounded-[theme(i.do.not.exist)]"##, r##"rounded-[theme(--i-do-not-exist)]"##]
+    assert lt_expect(r##"@tailwind utilities;
+@theme reference {
+  --radius-sm: 2rem;
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"##)
+}
+
+test "legacy theme: @media (min-width:theme(breakpoint.md)) and (max-width: theme(--breakpoint-lg))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+}
+@media (min-width:theme(breakpoint.md)) and (max-width: theme(--breakpoint-lg)) {
+  .red {
+    color: red;
+  }
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@media (min-width:48rem) and (max-width: 64rem) {
+  .red {
+    color: red;
+  }
+}
+"##)
+}
+
+test "legacy theme: @media (width >= theme(breakpoint.md)) and (width<theme(--breakpoint-lg))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+}
+@media (width >= theme(breakpoint.md)) and (width<theme(--breakpoint-lg)) {
+  .red {
+    color: red;
+  }
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@media (width >= 48rem) and (width<64rem) {
+  .red {
+    color: red;
+  }
+}
+"##)
+}
+
+test "legacy theme: @custom-media --my-media (min-width: theme(breakpoint.md))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --breakpoint-md: 48rem;
+}
+@custom-media --my-media (min-width: theme(breakpoint.md));
+@media (--my-media) {
+  .red {
+    color: red;
+  }
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@custom-media --my-media (min-width: 48rem);
+@media (--my-media) {
+  .red {
+    color: red;
+  }
+}
+"##)
+}
+
+test "legacy theme: @container (width > theme(breakpoint.md))" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --breakpoint-md: 48rem;
+}
+@container (width > theme(breakpoint.md)) {
+  .red {
+    color: red;
+  }
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@container (width > 48rem) {
+  .red {
+    color: red;
+  }
+}
+"##)
+}
+
+test "legacy theme: @media (width >= theme(screens.md)) with the default theme" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+@media (width >= theme(screens.md)) {
+  .red {
+    color: red;
+  }
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@media (width >= 48rem) {
+  .red {
+    color: red;
+  }
+}
+"##)
+}
+
+test "legacy theme: resolves paths ending with a 1" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --spacing-1: 0.25rem;
+}
+.foo {
+  margin: theme(spacing.1);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.foo {
+  margin: 0.25rem;
+}
+"##)
+}
+
+test "legacy theme: upgrades to a full JS compat theme lookup if a value cannot be mapped to a CSS variable" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".semi {
+  font-weight: theme(fontWeight.semibold);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.semi {
+  font-weight: 600;
+}
+"##)
+}
+
+test "legacy theme: compat: the DEFAULT value when a bare CSS theme key shares a prefix with a sibling key" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --color-foo: red;
+  --color-foo-bar: blue;
+}
+.example-foo {
+  color: theme(colors.foo);
+}
+.example-foo-bar {
+  color: theme(colors.foo-bar);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-foo {
+  color: red;
+}
+.example-foo-bar {
+  color: blue;
+}
+"##)
+}
+
+test "legacy theme: compat: a namespace root with a bare value resolves to it" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --shadow: 0 0 1px red;
+  --shadow-lg: 0 0 2px blue;
+}
+.a {
+  box-shadow: theme(boxShadow);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  box-shadow: 0 0 1px red;
+}
+"##)
+}
+
+test "legacy theme: compat: CSS theme values win over the default theme" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --spacing-4: 2rem;
+  --breakpoint-md: 50rem;
+}
+.a {
+  width: theme(spacing.4);
+  height: theme(height.4);
+  max-width: theme(screens.md);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  width: 2rem;
+  height: 2rem;
+  max-width: 50rem;
+}
+"##)
+}
+
+test "legacy theme: compat: default CSS theme values lose to the default theme" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme default {
+  --font-sans: Inter;
+  --leading-tight: 1.2;
+}
+.a {
+  font-family: theme(fontFamily.sans);
+  line-height: theme(lineHeight.tight);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  line-height: 1.2;
+}
+"##)
+}
+
+test "legacy theme: compat: escaped CSS variables in theme values" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@theme {
+  --width-1: 0.25rem;
+  --width-1\.5: 0.375rem;
+  --width-2_5: 0.625rem;
+}
+.a {
+  width: theme(width.1);
+  min-width: theme(width[1.5]);
+  max-width: theme(width[2.5]);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  width: 0.25rem;
+  min-width: 0.375rem;
+  max-width: 0.625rem;
+}
+"##)
+}
+
+test "legacy theme: compat: a modifier on a value that isn't a color" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".a {
+  width: theme(width.1/2);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  width: color-mix(in oklab, 0.25rem 200%, transparent);
+}
+"##)
+}
+
+test "legacy theme: compat: objects don't resolve" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".a {
+  width: theme(keyframes.spin);
+}
+"##, classes, r##"(error: Could not resolve value for theme function: `theme(keyframes.spin)`. Consider checking if the path is correct or provide a fallback value to silence this error.)"##)
+}
+
+test "legacy theme: compat: arrays are joined" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".a {
+  font-family: theme(fontFamily.mono);
+  filter: drop-shadow(theme(dropShadow.md));
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  filter: drop-shadow(0 4px 3px rgb(0 0 0 / 0.07));
+}
+"##)
+}
+
+test "legacy theme: compat: <alpha-value> and the transition defaults" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css";
+.a {
+  transition-duration: theme(transitionDuration);
+  transition-timing-function: theme(transitionTimingFunction.DEFAULT);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+"##)
+}
+
+test "legacy theme: compat: the legacy container isn't in the theme" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##".a {
+  width: theme(container.center, 1px);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  width: 1px;
+}
+"##)
+}
+
+test "legacy theme: compat: a prefix" {
+    let classes: Vec<str> = []
+    assert lt_expect(r##"@import "tailwindcss/theme.css" prefix(tw);
+.a {
+  color: theme(colors.red.500);
+  font-family: theme(fontFamily.mono);
+}
+"##, classes, r##"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.a {
+  color: oklch(63.7% 0.237 25.331);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
+    monospace;
+}
+"##)
+}
+
+// `utils/to-key-path.test.ts`
+test "legacy theme: key paths as their keys" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("fontSize.xs", ["fontSize", "xs"]),
+        ("fontSize.xs[1].lineHeight", ["fontSize", "xs", "1", "lineHeight"]),
+        ("colors.red.500", ["colors", "red", "500"]),
+        ("colors[red].500", ["colors", "red", "500"]),
+        ("colors[red].[500]", ["colors", "red", "500"]),
+        ("colors[red]500", ["colors", "red", "500"]),
+        ("colors[red][500]", ["colors", "red", "500"]),
+        ("colors[red]500[50]5", ["colors", "red", "500", "50", "5"]),
+        ("spacing[2.5]", ["spacing", "2.5"]),
+    ]
+    for (path, want) in cases {
+        let got = lt_key_path(path)
+        if got != want { let _ = dbg("${path}: ${std.text.join(got, " ")}") }
+        assert got == want
+    }
+}
+
+// `compat/apply-config-to-theme.test.ts`'s `keyPathToCssProperty`, and the namespaces it renames
+test "legacy theme: key paths as theme variables" {
+    let cases: Vec<(Vec<str>, str)> = [
+        (["width", "40", "2/5"], "width-40-2/5"),
+        (["spacing", "0.5"], "spacing-0_5"),
+        (["fontSize", "xs", "1", "lineHeight"], "text-xs--line-height"),
+        (["colors", "red", "500"], "color-red-500"),
+        (["ringColor", "DEFAULT"], "default-ring-color"),
+        (["blur", "DEFAULT"], "blur"),
+        (["backgroundColor", "red"], "background-color-red"),
+    ]
+    for (path, want) in cases {
+        let got = lt_css_property(path) ?? "(none)"
+        if got != want { let _ = dbg("${std.text.join(path, ".")}: ${got}") }
+        assert got == want
+    }
+    assert lt_css_property(["container", "center"]).is_none()
+    assert lt_css_property(["colors", "red 500"]).is_none()
+}

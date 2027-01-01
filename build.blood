@@ -66,7 +66,7 @@ pub fn tailwind.Compiler.new(css: str) -> tailwind.Compiler fails { tailwind.Bad
     // Tailwind registers each `@utility` with its node, then changes the node in place: its
     // `@variant`s, CSS functions and `@apply`s are replaced before any class compiles. So the
     // utilities here get their bodies once those are (`@apply` sets them again).
-    let filled = fill(tailwind.substitute_at_variant(out, ds)?, [], ds.theme)
+    let filled = fill(tailwind.substitute_at_variant(out, ds)?, [], ds.theme)?
     for u in filled {
         let .AtRule { name, params, nodes } = u else { continue }
         if name != "@utility" { continue }
@@ -470,12 +470,12 @@ pub fn tailwind.Compiler.build_nodes(c: tailwind.Compiler, classes: Vec<str>) ->
     doc
 }
 
-priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> {
+priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
     let out: Vec<tailwind.Node> = []
     for n in nodes {
         match n {
             .AtRule { name, params, nodes: children } => {
-                out.push(tailwind.Node.AtRule { name: name.clone(), params: tailwind.substitute_at_rule_params(name, params, theme), nodes: fill(children, utilities, theme) })
+                out.push(tailwind.Node.AtRule { name: name.clone(), params: tailwind.try_substitute_at_rule_params(name, params, theme)?, nodes: fill(children, utilities, theme)? })
             },
             .Rule { selector, nodes: children } => {
                 if children.len() == 1 && tailwind.is_theme_slot(children[0]) {
@@ -484,15 +484,15 @@ priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: ta
                         let v = theme.values.values_view()[i]
                         if v.options.reference { continue }
                         let key = theme.values.keys_view()[i]
-                        decls.push(tailwind.Node.Decl { property: theme.output_key(key), value: tailwind.substitute_functions(v.value, theme), important: false })
+                        decls.push(tailwind.Node.Decl { property: theme.output_key(key), value: tailwind.try_substitute_functions(v.value, theme)?, important: false })
                     }
                     decls.push(tailwind.theme_slot())
                     out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: decls })
                     continue
                 }
-                out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: fill(children, utilities, theme) })
+                out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: fill(children, utilities, theme)? })
             },
-            .Decl { property, value, important } => out.push(tailwind.Node.Decl { property: property.clone(), value: tailwind.substitute_functions(value, theme), important }),
+            .Decl { property, value, important } => out.push(tailwind.Node.Decl { property: property.clone(), value: tailwind.try_substitute_functions(value, theme)?, important }),
             other => out.push(other.clone()),
         }
     }

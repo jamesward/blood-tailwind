@@ -61,6 +61,40 @@ function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) 
     'selection:bg-red-500', 'file:p-4', 'marker:text-red-500', 'first-letter:flex', 'backdrop:flex', 'starting:opacity-0',
     'print:hidden', 'motion-safe:flex', 'rtl:flex', 'forced-colors:flex', 'inert:flex', 'open:flex', 'not-[.a]:flex',
     '[color:red]', '[color:red]/50', '[--my-x:1px]', 'hover:[color:red]', '[mask-type:luminance]', '-mt-[10px]', 'space-x-4', 'divide-y-2']) add(c)
+  // Tailwind 3's `theme(…)` paths in arbitrary values: `compat/` resolves them
+  for (const c of ['w-[theme(spacing.4)]', "w-[theme('spacing.4')]", 'w-[theme("spacing.4")]', 'w-[theme(spacing[2.5])]',
+    'w-[theme(spacing.2.5)]', 'w-[theme(spacing.0.5)]', 'w-[theme(spacing.1)]', 'w-[theme(spacing.px)]', 'w-[theme(spacing)]',
+    'w-[theme(spacing.DEFAULT)]', 'w-[theme(width.1/2)]', 'w-[theme(width[1/2])]', 'w-[theme(width.screen)]', 'w-[theme(height.DEFAULT)]',
+    'w-[theme(screens.md)]', 'w-[theme(screens.2xl)]', 'w-[theme(maxWidth.md)]', 'w-[theme(maxWidth.prose)]', 'w-[theme(maxWidth.screen-md)]',
+    'w-[theme(maxWidth.7xl)]', 'w-[theme(foo.bar)]', 'w-[theme(foo.bar,10px)]', 'w-[theme(foo.bar,_10px)]', 'w-[theme(container)]',
+    'w-[theme(container.center)]', 'w-[theme(fontSize.xs)]', 'w-[theme(spacing.4/50%)]', 'w-[theme(aria.busy)]',
+    'w-[theme(keyframes.spin)]', 'w-[theme(keyframes.spin.to.transform)]', 'w-[theme(zIndex.__BARE_VALUE__)]', 'w-[theme(inset.1/2)]',
+    'w-[theme(translate.full)]', 'w-[theme(size.4)]', 'w-[theme(flexBasis.1/2)]', 'w-[calc(theme(spacing.4)*2)]',
+    'p-[theme(spacing.4)_theme(spacing.2)]', 'm-[theme(margin.auto)]', 'max-h-[theme(maxHeight.screen)]', 'min-w-[theme(minWidth.full)]',
+    'bg-[theme(colors.red.500)]', 'bg-[theme(colors.red.500/50%)]', 'bg-[theme(colors.red.500_/_50%)]', 'bg-[theme(colors.red.500/0.5)]',
+    'bg-[theme(colors.red.500/[50%])]', 'bg-[theme(colors[red-500])]', 'bg-[theme(colors.red-500)]', 'bg-[theme(colors.red)]',
+    'bg-[theme(colors.black)]', 'bg-[theme(colors.white/25)]', 'bg-[theme(colors.transparent)]', 'bg-[theme(colors.nope)]',
+    'bg-[theme(colors.red.500,red)]', 'bg-[theme(colors.red.500.DEFAULT)]', 'bg-[theme(colors)]', 'bg-[theme(backgroundColor.red.500)]',
+    'bg-[theme(borderColor.DEFAULT)]', 'bg-[theme(borderColor.gray.200)]', 'bg-[theme(ringColor.DEFAULT)]', 'bg-[theme(accentColor.blue.600)]',
+    'bg-[theme(divideColor.green.300)]', 'text-[theme(textColor.red.500)]', 'fill-[theme(fill.red.500)]', 'stroke-[theme(stroke.red.500)]',
+    'bg-[theme(colors.red.500/var(--a))]', '[--x:theme(colors.red.500)]', '[color:theme(colors.blue.500/75%)]',
+    'font-[theme(fontFamily.sans)]', 'font-[theme(fontFamily.mono)]', 'font-[theme(fontFamily.serif)]', 'font-[theme(fontWeight.bold)]',
+    'text-[length:theme(fontSize.xs)]', 'text-[theme(fontSize.2xl)]', 'leading-[theme(fontSize.xs.1.lineHeight)]',
+    'leading-[theme(fontSize.2xl[1].lineHeight)]', 'leading-[theme(lineHeight.tight)]', 'leading-[theme(lineHeight.3)]',
+    'tracking-[theme(letterSpacing.wide)]', 'tracking-[theme(letterSpacing.tighter)]', 'shadow-[theme(boxShadow.lg)]',
+    'shadow-[theme(boxShadow)]', 'shadow-[theme(boxShadow.DEFAULT)]', 'shadow-[theme(boxShadow.inner)]', 'shadow-[theme(dropShadow.md)]',
+    'shadow-[theme(dropShadow.DEFAULT)]', 'rounded-[theme(borderRadius.lg)]', 'rounded-[theme(borderRadius)]', 'rounded-[theme(borderRadius.DEFAULT)]',
+    'rounded-[theme(borderRadius.full)]', 'ease-[theme(transitionTimingFunction)]', 'ease-[theme(transitionTimingFunction.in-out)]',
+    'ease-[theme(transitionTimingFunction.DEFAULT)]', 'duration-[theme(transitionDuration)]', 'duration-[theme(transitionDuration.300)]',
+    'delay-[theme(transitionDelay.150)]', 'animate-[theme(animation.spin)]', 'animate-[theme(animation.bounce)]', 'aspect-[theme(aspectRatio.video)]',
+    'z-[theme(zIndex.50)]', 'opacity-[theme(opacity.50)]', 'blur-[theme(blur.md)]', 'blur-[theme(blur)]', 'columns-[theme(columns.3xl)]',
+    'grid-cols-[theme(gridTemplateColumns.3)]', 'scale-[theme(scale.150)]', 'rotate-[theme(rotate.45)]', 'border-[length:theme(borderWidth.DEFAULT)]',
+    'border-[length:theme(borderWidth.2)]', 'outline-offset-[theme(outlineOffset.2)]', 'ring-[length:theme(ringWidth.DEFAULT)]',
+    'content-[theme(content.none)]', 'w-[theme(backdropOpacity.50)]', 'w-[theme(divideWidth.DEFAULT)]', 'w-[theme(transitionProperty.colors)]',
+    'w-[theme(gridColumn.span-2)]', 'w-[theme(objectPosition.left-bottom)]', 'w-[theme(backgroundImage.gradient-to-r)]',
+    'w-[theme(backgroundImage[gradient-to-r])]', 'w-[theme(willChange.scroll)]', 'w-[theme(cursor.not-allowed)]',
+    'md:w-[theme(spacing.4)]', 'hover:bg-[theme(colors.red.500/50%)]', '[@media(width>=theme(screens.md))]:flex',
+    'max-[theme(screens.md)]:flex', 'min-[theme(screens.lg)]:flex']) add(c)
 
   let out = ''
   const css = ds.candidatesToCss(classes)
@@ -113,6 +147,13 @@ function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) 
     ['prefix: @theme prefix() and static', 'tw:text-red-500', '@theme static prefix(tw) { --color-red-500: red; --color-blue-500: blue; } @tailwind utilities;'],
     ['opacities as JavaScript multiplies them', 'bg-red-500/[0.07] bg-red-500/[.33] text-blue-500/[0.29] bg-white/[0.57] shadow-lg/[0.07]'],
     ['layers and user CSS', 'flex', '+@layer components { .card { padding: 1rem; } } @layer base { h1 { font-size: 2rem; } }'],
+    ['legacy theme(): declarations', 'flex', '+.a { color: theme(colors.red.500); width: theme(spacing.4); font-family: theme(fontFamily.sans); background: theme(colors.blue.500 / 50%); margin: theme("spacing.2") theme(\'spacing.3\'); padding: theme(spacing[2.5]); box-shadow: theme(boxShadow.lg); border-radius: theme(borderRadius.DEFAULT); line-height: theme(fontSize.xs.1.lineHeight); min-width: theme(width.1/2); height: theme(foo.bar, 10px); max-width: calc(theme(maxWidth.md) - theme(spacing.8)); font-size: theme(fontSize.sm); transition-duration: theme(transitionDuration); z-index: theme(zIndex.10); --y: theme(--color-red-500); }'],
+    ['legacy theme(): @media and @container', 'flex', '+@media (width >= theme(screens.md)) { .b { color: red; } } @media (min-width: theme("screens.lg")) and (max-width: theme(screens.xl)) { .c { color: blue; } } @container (width > theme(maxWidth.md)) { .d { color: green; } } @supports (width: theme(spacing.4)) { .e { color: red; } }'],
+    ['legacy theme(): a custom @theme', 'bg-[theme(colors.brand)] w-[theme(spacing.huge)] 3xl:flex bg-[theme(colors.brand.light)] text-[theme(fontSize.tiny)]', '+@theme { --color-brand: #123456; --color-brand-light: #abcdef; --spacing-huge: 10rem; --breakpoint-3xl: 120rem; --font-display: Satoshi, sans-serif; --shadow-glow: 0 0 4px red; --text-tiny: 0.5rem; --text-tiny--line-height: 0.75rem; --radius-blob: 30% 70%; --color-x: theme(colors.red.500); } .a { color: theme(colors.brand); background: theme(colors.brand.light); outline-color: theme(colors.brand / 50%); width: theme(spacing.huge); font-family: theme(fontFamily.display); box-shadow: theme(boxShadow.glow); font-size: theme(fontSize.tiny); line-height: theme(fontSize.tiny.1.lineHeight); border-radius: theme(borderRadius.blob); } @media (width >= theme(screens.3xl)) { .b { color: red; } }'],
+    ['legacy theme(): a theme that replaces the defaults', 'bg-[theme(colors.red.500)] w-[theme(spacing.4)] font-[theme(fontFamily.sans)] shadow-[theme(boxShadow.lg)]', '+@theme { --color-red-500: #f00; --spacing-4: 2rem; --font-sans: Inter, sans-serif; --shadow-lg: 0 0 1px blue; --breakpoint-md: 50rem; } .a { color: theme(colors.red.500); width: theme(spacing.4); font-family: theme(fontFamily.sans); box-shadow: theme(boxShadow.lg); } @media (width >= theme(screens.md)) { .b { color: red; } }'],
+    ['legacy theme(): @theme inline and reference', 'bg-[theme(colors.brand)] bg-[theme(colors.ref)]', '+@theme inline { --color-brand: #123456; } @theme reference { --color-ref: #654321; } .a { color: theme(colors.brand); background: theme(colors.ref); }'],
+    ['legacy theme(): a prefix', 'tw:bg-[theme(colors.red.500)] tw:w-[theme(spacing.4)]', '@import "tailwindcss/theme.css" layer(theme) prefix(tw); @import "tailwindcss/utilities.css" layer(utilities); .a { color: theme(colors.red.500); font-family: theme(fontFamily.mono); } @media (width >= theme(screens.sm)) { .b { color: red; } }'],
+    ['legacy theme(): only its own theme', 'bg-[theme(colors.only)] bg-[theme(colors.red.500)] w-[theme(spacing.4)]', '@theme { --color-*: initial; --color-only: #000; } @tailwind utilities; .a { color: theme(colors.only); background: theme(colors.red.500, blue); width: theme(spacing.4); font-family: theme(fontFamily.sans); }'],
   ]
   let b = ''
   for (const [name, list, given] of builds) {

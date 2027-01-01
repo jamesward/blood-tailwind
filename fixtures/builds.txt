@@ -157,7 +157,7 @@
 }
 @@ a sample of everything
 @= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);"
-@< -bottom-7/12 -inset-e-2/12 -inset-s-80 -inset-x-7 -inset-x-96 -m-3.5 -m-40 -ml-8 -mr-10 -mr-44 -ms-px -right-3/6 -rotate-x-6 -scroll-mbs-6 !-scroll-mbs-24 -scroll-mr-0.5 -scroll-mt-16 -space-x-60 -top-2 -translate-y-3/5 -translate-y-4/12 accent-amber-500/[33%] auto-cols-fr backdrop-opacity-80 basis-xl bg-conic-300 bg-linear-120 bg-linear-to-b/37 bg-linear-to-tr bg-taupe-100 bg-teal-200 bg-zinc-200 block-5/6 block-7/12 border-b-amber-900 border-b-green-950 border-be-blue-400 border-be-orange-600/50 border-be-sky-600 border-be-stone-900 border-bs-olive-500/37 border-bs-orange-300 border-bs-red-700/50 border-bs-slate-500 border-cyan-300 border-e-cyan-50 border-e-fuchsia-100 border-e-green-400 border-emerald-700 border-indigo-200/37 border-l-lime-800 border-l-orange-900 border-l-slate-950 border-mauve-600/50 border-purple-600 border-r-fuchsia-200/50 border-r-mist-400/37 border-r-neutral-200/50 border-r-stone-700 border-s-amber-800 border-s-neutral-950 border-s-pink-800 border-s-purple-500 border-s-taupe-300/50 border-s-yellow-900 border-t-8 border-t-cyan-700 border-t-green-950/50 border-t-orange-300 border-x-cyan-400/37 border-x-mauve-100 border-x-mist-400 border-y-amber-400 border-y-fuchsia-100 border-y-indigo-50 border-y-purple-200 border-y-sky-900/37 border-y-violet-100/37 border-y-yellow-400/37 border-y-yellow-600 bottom-1/12 bottom-3/6 break-after-left brightness-75 caret-blue-900/50 caret-gray-800 cursor-zoom-out decoration-cyan-50/[33%] decoration-cyan-400 decoration-fuchsia-400 decoration-indigo-400 decoration-orange-200/50 divide-emerald-100 divide-rose-100 divide-taupe-700 drop-shadow-2xl drop-shadow-fuchsia-400 drop-shadow-rose-200 !drop-shadow-sky-300 drop-shadow-slate-400 ease-initial fill-blue-900/37 fill-violet-200 fill-violet-400/37 fill-yellow-700/37 flex-wrap-reverse from-cyan-400 from-emerald-400/[33%] from-fuchsia-700 from-mist-500/[33%] from-orange-100 from-sky-100 grid-rows-10 inline-1/12 inset-3.5 inset-14 inset-48 inset-be-12 inset-bs-5/6 inset-e-1 inset-ring-current inset-ring-lime-200 inset-ring-neutral-900 inset-ring-purple-800 inset-ring-yellow-400/[33%] inset-shadow-amber-700/50 inset-shadow-mauve-200/37 inset-shadow-red-400 leading-px !left-1/2 mask-b-from-5% mask-b-from-emerald-200 mask-b-from-orange-50 mask-b-from-pink-500 mask-b-from-sky-300/50 mask-b-to-sky-600 mask-conic-from-green-100 mask-conic-from-indigo-600 mask-conic-from-rose-50 mask-conic-from-violet-50 mask-conic-to-cyan-50 mask-conic-to-fuchsia-200 mask-conic-to-rose-300 mask-ellipse mask-l-from-45% mask-l-from-gray-900 mask-l-from-mist-700/[33%] mask-l-from-red-900 mask-l-to-2 mask-l-to-2.5 mask-l-to-emerald-800 mask-l-to-teal-400 mask-l-to-violet-600 mask-l-to-zinc-400 mask-linear-from-0% mask-linear-from-40% mask-linear-from-fuchsia-200/[33%] mask-linear-from-gray-600/50 mask-linear-from-indigo-700/37 mask-linear-from-olive-900 mask-linear-from-purple-50/[33%] mask-linear-from-red-200 mask-linear-from-rose-100 mask-linear-from-slate-800/37 mask-linear-to-lime-50/[33%] mask-linear-to-mist-500/37 mask-linear-to-taupe-600 mask-luminance mask-r-from-95% mask-r-from-amber-200 mask-r-from-indigo-400 mask-r-to-64 mask-r-to-mist-200/[33%] mask-r-to-red-800 mask-r-to-rose-700 mask-radial-from-cyan-600 mask-radial-from-neutral-900 mask-radial-from-taupe-400 mask-radial-to-28 mask-radial-to-gray-50/50 mask-radial-to-mist-900 mask-radial-to-pink-100 mask-radial-to-sky-800 mask-repeat-x mask-t-from-blue-800! mask-t-from-mauve-700 mask-t-from-olive-600 mask-t-from-sky-900 mask-t-to-amber-300 mask-t-to-blue-50 mask-t-to-teal-100/50 mask-x-from-amber-600 mask-x-from-rose-100/50 mask-x-from-violet-100/37 mask-x-from-yellow-400/37 mask-x-to-blue-600 mask-x-to-rose-200! mask-x-to-stone-100 mask-x-to-violet-900 mask-y-from-30% mask-y-from-amber-800/50 mask-y-from-fuchsia-900 mask-y-from-gray-400/50 mask-y-from-lime-900 mask-y-to-green-700/[33%] mask-y-to-green-800 mask-y-to-mist-600 max-block-6 max-h-6/12 max-inline-4/6 mb-px me-1 me-auto min-block-8/12 min-h-4/5 min-inline-lg ml-64 origin-bottom-left outline-blue-100 outline-cyan-700/[33%] outline-fuchsia-100/50 outline-hidden outline-neutral-100/50 outline-offset-8 outline-yellow-300 pbs-12 pe-10 pe-44 placeholder-pink-500 placeholder-red-400 placeholder-stone-300 pt-3 ring-offset-cyan-50/50 ring-offset-indigo-600/37 ring-offset-neutral-500 ring-offset-stone-700 ring-stone-600 rotate-z-90 rounded-se-2xl scale-100 scroll-m-10 scroll-m-44 scroll-mbs-80 scroll-me-52 scroll-mr-3.5 scroll-p-1.5 scroll-ps-16 !scroll-pt-36 scroll-pt-72 scroll-py-20 scrollbar-thumb-current scrollbar-thumb-lime-200/50 scrollbar-thumb-taupe-600 scrollbar-thumb-teal-500 scrollbar-thumb-zinc-500 scrollbar-track-pink-300 scrollbar-track-purple-600 sepia-0 shadow-emerald-900 shadow-sky-900 shadow-taupe-500/37 stroke-cyan-300 stroke-yellow-400 text-emerald-900/50 text-green-700 text-neutral-200 text-orange-100 text-shadow-cyan-50 text-shadow-indigo-300 text-shadow-neutral-700 text-shadow-taupe-600 to-blue-400 to-indigo-950 to-slate-600 translate-x-80 translate-z-0 via-emerald-400 via-fuchsia-50/50 via-rose-700/50 via-slate-600 via-stone-700/37 via-yellow-300 via-zinc-200/50 w-52 inset-x-17 -inset-bs-[10px]/50 inset-bs-[color:var(--x)] right-[10px] -col-start-3/7 -col-start-[--spacing(3)] col-start-red-500/50 -col-end-foo col-end-red-500/50 row-span-[1.5] me-[theme(--color-red-500)] -mbs-1/2 mbs-[auto_1fr] -mb-[10px]/50 ml-[1.5] ml-[10px]/50 aspect-[length:var(--x)] max-w-screen-[10px]/50 max-w-3/7 max-h-[url(a.png)] shrink-17 border-spacing-x-foo origin-[url(a.png)] origin-[1.5] -scale-[10px] -scale-17 scale-x-17 -scale-y-1/2 -scale-z-foo scale-z-[10px] -skew-y-1/2 -skew-y-px transform-[calc(1px+2px)] zoom-[url(a.png)] cursor-17 scroll-mt-[#0088cc] scroll-mr -scroll-mb-foo scroll-ml-[auto_1fr] scroll-ps-[theme(--color-red-500)] scroll-ps-red-500/50 scroll-pbe-3/7 scroll-pt-[length:var(--x)] scroll-pr-3/7 columns-[1.5] grid-rows-[color:var(--x)] gap-[1.5] accent-3.3 rounded-es-[length:var(--x)] rounded-tr-17 border-s-3/7 border-be-1/2 bg-size-foo -bg-linear-px mask-y-from-1/2 mask-y-from-[url(a.png)] mask-l-from-3.3 mask-l-to-[50%] -mask-conic stroke-[10px] pe-foo align-1/2 backdrop-filter-[--spacing(3)] -hue-rotate-1/2 hue-rotate-[1.5] invert-[length:var(--x)] invert-[50%] sepia-(--my-x) backdrop-sepia-[color:var(--x)] drop-shadow-(--my-x) drop-shadow-[--spacing(3)] ease-full will-change-[url(a.png)] -tracking-[50%] outline-1/2 outline-offset-[url(a.png)] text-[auto_1fr] inset-ring-[10px] @container-3.3 not-odd:flex in-valid:flex in-read-only:flex in-[.a]:flex md:hover:flex
+@< -bottom-7/12 -inset-e-2/12 -inset-s-80 -inset-x-7 -inset-x-96 -m-3.5 -m-40 -ml-8 -mr-10 -mr-44 -ms-px -right-3/6 -rotate-x-6 -scroll-mbs-6 !-scroll-mbs-24 -scroll-mr-0.5 -scroll-mt-16 -space-x-60 -top-2 -translate-y-3/5 -translate-y-4/12 accent-amber-500/[33%] auto-cols-fr backdrop-opacity-80 basis-xl bg-conic-300 bg-linear-120 bg-linear-to-b/37 bg-linear-to-tr bg-taupe-100 bg-teal-200 bg-zinc-200 block-5/6 block-7/12 border-b-amber-900 border-b-green-950 border-be-blue-400 border-be-orange-600/50 border-be-sky-600 border-be-stone-900 border-bs-olive-500/37 border-bs-orange-300 border-bs-red-700/50 border-bs-slate-500 border-cyan-300 border-e-cyan-50 border-e-fuchsia-100 border-e-green-400 border-emerald-700 border-indigo-200/37 border-l-lime-800 border-l-orange-900 border-l-slate-950 border-mauve-600/50 border-purple-600 border-r-fuchsia-200/50 border-r-mist-400/37 border-r-neutral-200/50 border-r-stone-700 border-s-amber-800 border-s-neutral-950 border-s-pink-800 border-s-purple-500 border-s-taupe-300/50 border-s-yellow-900 border-t-8 border-t-cyan-700 border-t-green-950/50 border-t-orange-300 border-x-cyan-400/37 border-x-mauve-100 border-x-mist-400 border-y-amber-400 border-y-fuchsia-100 border-y-indigo-50 border-y-purple-200 border-y-sky-900/37 border-y-violet-100/37 border-y-yellow-400/37 border-y-yellow-600 bottom-1/12 bottom-3/6 break-after-left brightness-75 caret-blue-900/50 caret-gray-800 cursor-zoom-out decoration-cyan-50/[33%] decoration-cyan-400 decoration-fuchsia-400 decoration-indigo-400 decoration-orange-200/50 divide-emerald-100 divide-rose-100 divide-taupe-700 drop-shadow-2xl drop-shadow-fuchsia-400 drop-shadow-rose-200 !drop-shadow-sky-300 drop-shadow-slate-400 ease-initial fill-blue-900/37 fill-violet-200 fill-violet-400/37 fill-yellow-700/37 flex-wrap-reverse from-cyan-400 from-emerald-400/[33%] from-fuchsia-700 from-mist-500/[33%] from-orange-100 from-sky-100 grid-rows-10 inline-1/12 inset-3.5 inset-14 inset-48 inset-be-12 inset-bs-5/6 inset-e-1 inset-ring-current inset-ring-lime-200 inset-ring-neutral-900 inset-ring-purple-800 inset-ring-yellow-400/[33%] inset-shadow-amber-700/50 inset-shadow-mauve-200/37 inset-shadow-red-400 leading-px !left-1/2 mask-b-from-5% mask-b-from-emerald-200 mask-b-from-orange-50 mask-b-from-pink-500 mask-b-from-sky-300/50 mask-b-to-sky-600 mask-conic-from-green-100 mask-conic-from-indigo-600 mask-conic-from-rose-50 mask-conic-from-violet-50 mask-conic-to-cyan-50 mask-conic-to-fuchsia-200 mask-conic-to-rose-300 mask-ellipse mask-l-from-45% mask-l-from-gray-900 mask-l-from-mist-700/[33%] mask-l-from-red-900 mask-l-to-2 mask-l-to-2.5 mask-l-to-emerald-800 mask-l-to-teal-400 mask-l-to-violet-600 mask-l-to-zinc-400 mask-linear-from-0% mask-linear-from-40% mask-linear-from-fuchsia-200/[33%] mask-linear-from-gray-600/50 mask-linear-from-indigo-700/37 mask-linear-from-olive-900 mask-linear-from-purple-50/[33%] mask-linear-from-red-200 mask-linear-from-rose-100 mask-linear-from-slate-800/37 mask-linear-to-lime-50/[33%] mask-linear-to-mist-500/37 mask-linear-to-taupe-600 mask-luminance mask-r-from-95% mask-r-from-amber-200 mask-r-from-indigo-400 mask-r-to-64 mask-r-to-mist-200/[33%] mask-r-to-red-800 mask-r-to-rose-700 mask-radial-from-cyan-600 mask-radial-from-neutral-900 mask-radial-from-taupe-400 mask-radial-to-28 mask-radial-to-gray-50/50 mask-radial-to-mist-900 mask-radial-to-pink-100 mask-radial-to-sky-800 mask-repeat-x mask-t-from-blue-800! mask-t-from-mauve-700 mask-t-from-olive-600 mask-t-from-sky-900 mask-t-to-amber-300 mask-t-to-blue-50 mask-t-to-teal-100/50 mask-x-from-amber-600 mask-x-from-rose-100/50 mask-x-from-violet-100/37 mask-x-from-yellow-400/37 mask-x-to-blue-600 mask-x-to-rose-200! mask-x-to-stone-100 mask-x-to-violet-900 mask-y-from-30% mask-y-from-amber-800/50 mask-y-from-fuchsia-900 mask-y-from-gray-400/50 mask-y-from-lime-900 mask-y-to-green-700/[33%] mask-y-to-green-800 mask-y-to-mist-600 max-block-6 max-h-6/12 max-inline-4/6 mb-px me-1 me-auto min-block-8/12 min-h-4/5 min-inline-lg ml-64 origin-bottom-left outline-blue-100 outline-cyan-700/[33%] outline-fuchsia-100/50 outline-hidden outline-neutral-100/50 outline-offset-8 outline-yellow-300 pbs-12 pe-10 pe-44 placeholder-pink-500 placeholder-red-400 placeholder-stone-300 pt-3 ring-offset-cyan-50/50 ring-offset-indigo-600/37 ring-offset-neutral-500 ring-offset-stone-700 ring-stone-600 rotate-z-90 rounded-se-2xl scale-100 scroll-m-10 scroll-m-44 scroll-mbs-80 scroll-me-52 scroll-mr-3.5 scroll-p-1.5 scroll-ps-16 !scroll-pt-36 scroll-pt-72 scroll-py-20 scrollbar-thumb-current scrollbar-thumb-lime-200/50 scrollbar-thumb-taupe-600 scrollbar-thumb-teal-500 scrollbar-thumb-zinc-500 scrollbar-track-pink-300 scrollbar-track-purple-600 sepia-0 shadow-emerald-900 shadow-sky-900 shadow-taupe-500/37 stroke-cyan-300 stroke-yellow-400 text-emerald-900/50 text-green-700 text-neutral-200 text-orange-100 text-shadow-cyan-50 text-shadow-indigo-300 text-shadow-neutral-700 text-shadow-taupe-600 to-blue-400 to-indigo-950 to-slate-600 translate-x-80 translate-z-0 via-emerald-400 via-fuchsia-50/50 via-rose-700/50 via-slate-600 via-stone-700/37 via-yellow-300 via-zinc-200/50 w-52 inset-x-17 -inset-bs-[10px]/50 inset-bs-[color:var(--x)] right-[10px] -col-start-3/7 -col-start-[--spacing(3)] col-start-red-500/50 -col-end-foo col-end-red-500/50 row-span-[1.5] me-[theme(--color-red-500)] -mbs-1/2 mbs-[auto_1fr] -mb-[10px]/50 ml-[1.5] ml-[10px]/50 aspect-[length:var(--x)] max-w-screen-[10px]/50 max-w-3/7 max-h-[url(a.png)] shrink-17 border-spacing-x-foo origin-[url(a.png)] origin-[1.5] -scale-[10px] -scale-17 scale-x-17 -scale-y-1/2 -scale-z-foo scale-z-[10px] -skew-y-1/2 -skew-y-px transform-[calc(1px+2px)] zoom-[url(a.png)] cursor-17 scroll-mt-[#0088cc] scroll-mr -scroll-mb-foo scroll-ml-[auto_1fr] scroll-ps-[theme(--color-red-500)] scroll-ps-red-500/50 scroll-pbe-3/7 scroll-pt-[length:var(--x)] scroll-pr-3/7 columns-[1.5] grid-rows-[color:var(--x)] gap-[1.5] accent-3.3 rounded-es-[length:var(--x)] rounded-tr-17 border-s-3/7 border-be-1/2 bg-size-foo -bg-linear-px mask-y-from-1/2 mask-y-from-[url(a.png)] mask-l-from-3.3 mask-l-to-[50%] -mask-conic stroke-[10px] pe-foo align-1/2 backdrop-filter-[--spacing(3)] -hue-rotate-1/2 hue-rotate-[1.5] invert-[length:var(--x)] invert-[50%] sepia-(--my-x) backdrop-sepia-[color:var(--x)] drop-shadow-(--my-x) drop-shadow-[--spacing(3)] ease-full will-change-[url(a.png)] -tracking-[50%] outline-1/2 outline-offset-[url(a.png)] text-[auto_1fr] inset-ring-[10px] @container-3.3 not-odd:flex in-valid:flex in-read-only:flex in-[.a]:flex md:hover:flex ease-[theme(transitionTimingFunction.in-out)] ease-[theme(transitionTimingFunction.DEFAULT)] border-[length:theme(borderWidth.DEFAULT)]
 /*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
 @layer properties;
 @layer theme {
@@ -621,6 +621,10 @@
   }
   .rounded-es-\[length\:var\(--x\)\] {
     border-end-start-radius: var(--x);
+  }
+  .border-\[length\:theme\(borderWidth\.DEFAULT\)\] {
+    border-style: var(--tw-border-style);
+    border-width: 1px;
   }
   .border-t-8 {
     border-top-style: var(--tw-border-style);
@@ -1883,6 +1887,14 @@
   .backdrop-filter-\[--spacing\(3\)\] {
     -webkit-backdrop-filter: calc(var(--spacing) * 3);
     backdrop-filter: calc(var(--spacing) * 3);
+  }
+  .ease-\[theme\(transitionTimingFunction\.DEFAULT\)\] {
+    --tw-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .ease-\[theme\(transitionTimingFunction\.in-out\)\] {
+    --tw-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
   .will-change-\[url\(a\.png\)\] {
     will-change: url(a.png);
@@ -4610,4 +4622,269 @@
   h1 {
     font-size: 2rem;
   }
+}
+@@ legacy theme(): declarations
+@= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);\n.a { color: theme(colors.red.500); width: theme(spacing.4); font-family: theme(fontFamily.sans); background: theme(colors.blue.500 / 50%); margin: theme(\"spacing.2\") theme('spacing.3'); padding: theme(spacing[2.5]); box-shadow: theme(boxShadow.lg); border-radius: theme(borderRadius.DEFAULT); line-height: theme(fontSize.xs.1.lineHeight); min-width: theme(width.1/2); height: theme(foo.bar, 10px); max-width: calc(theme(maxWidth.md) - theme(spacing.8)); font-size: theme(fontSize.sm); transition-duration: theme(transitionDuration); z-index: theme(zIndex.10); --y: theme(--color-red-500); }"
+@< flex
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .flex {
+    display: flex;
+  }
+}
+.a {
+  color: oklch(63.7% 0.237 25.331);
+  width: 1rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  background: color-mix(in oklab, oklch(62.3% 0.214 259.815) 50%, transparent);
+  margin: 0.5rem 0.75rem;
+  padding: 0.625rem;
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  border-radius: 0.25rem;
+  line-height: calc(1 / 0.75);
+  min-width: color-mix(in oklab, 0.25rem 200%, transparent);
+  height: 10px;
+  max-width: calc(28rem - 2rem);
+  font-size: 0.875rem;
+  transition-duration: 150ms;
+  z-index: 10;
+  --y: oklch(63.7% 0.237 25.331);
+}
+@@ legacy theme(): @media and @container
+@= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);\n@media (width >= theme(screens.md)) { .b { color: red; } } @media (min-width: theme(\"screens.lg\")) and (max-width: theme(screens.xl)) { .c { color: blue; } } @container (width > theme(maxWidth.md)) { .d { color: green; } } @supports (width: theme(spacing.4)) { .e { color: red; } }"
+@< flex
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .flex {
+    display: flex;
+  }
+}
+@media (width >= 48rem) {
+  .b {
+    color: red;
+  }
+}
+@media (min-width: 64rem) and (max-width: 80rem) {
+  .c {
+    color: blue;
+  }
+}
+@container (width > 28rem) {
+  .d {
+    color: green;
+  }
+}
+@supports (width: 1rem) {
+  .e {
+    color: red;
+  }
+}
+@@ legacy theme(): a custom @theme
+@= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);\n@theme { --color-brand: #123456; --color-brand-light: #abcdef; --spacing-huge: 10rem; --breakpoint-3xl: 120rem; --font-display: Satoshi, sans-serif; --shadow-glow: 0 0 4px red; --text-tiny: 0.5rem; --text-tiny--line-height: 0.75rem; --radius-blob: 30% 70%; --color-x: theme(colors.red.500); } .a { color: theme(colors.brand); background: theme(colors.brand.light); outline-color: theme(colors.brand / 50%); width: theme(spacing.huge); font-family: theme(fontFamily.display); box-shadow: theme(boxShadow.glow); font-size: theme(fontSize.tiny); line-height: theme(fontSize.tiny.1.lineHeight); border-radius: theme(borderRadius.blob); } @media (width >= theme(screens.3xl)) { .b { color: red; } }"
+@< bg-[theme(colors.brand)] w-[theme(spacing.huge)] 3xl:flex bg-[theme(colors.brand.light)] text-[theme(fontSize.tiny)]
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .w-\[theme\(spacing\.huge\)\] {
+    width: 10rem;
+  }
+  .bg-\[theme\(colors\.brand\)\] {
+    background-color: #123456;
+  }
+  .bg-\[theme\(colors\.brand\.light\)\] {
+    background-color: #abcdef;
+  }
+  .text-\[theme\(fontSize\.tiny\)\] {
+    color: 0.5rem;
+  }
+  @media (width >= 120rem) {
+    .\33 xl\:flex {
+      display: flex;
+    }
+  }
+}
+.a {
+  color: #123456;
+  background: #abcdef;
+  outline-color: color-mix(in oklab, #123456 50%, transparent);
+  width: 10rem;
+  font-family: Satoshi, sans-serif;
+  box-shadow: 0 0 4px red;
+  font-size: 0.5rem;
+  line-height: 0.75rem;
+  border-radius: 30% 70%;
+}
+@media (width >= 120rem) {
+  .b {
+    color: red;
+  }
+}
+@@ legacy theme(): a theme that replaces the defaults
+@= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);\n@theme { --color-red-500: #f00; --spacing-4: 2rem; --font-sans: Inter, sans-serif; --shadow-lg: 0 0 1px blue; --breakpoint-md: 50rem; } .a { color: theme(colors.red.500); width: theme(spacing.4); font-family: theme(fontFamily.sans); box-shadow: theme(boxShadow.lg); } @media (width >= theme(screens.md)) { .b { color: red; } }"
+@< bg-[theme(colors.red.500)] w-[theme(spacing.4)] font-[theme(fontFamily.sans)] shadow-[theme(boxShadow.lg)]
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer properties;
+@layer utilities {
+  .w-\[theme\(spacing\.4\)\] {
+    width: 2rem;
+  }
+  .bg-\[theme\(colors\.red\.500\)\] {
+    background-color: #f00;
+  }
+  .font-\[theme\(fontFamily\.sans\)\] {
+    font-family: Inter, sans-serif;
+  }
+  .shadow-\[theme\(boxShadow\.lg\)\] {
+    --tw-shadow: 0 0 1px blue;
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+}
+.a {
+  color: #f00;
+  width: 2rem;
+  font-family: Inter, sans-serif;
+  box-shadow: 0 0 1px blue;
+}
+@media (width >= 50rem) {
+  .b {
+    color: red;
+  }
+}
+@property --tw-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --tw-inset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-inset-shadow-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-inset-shadow-alpha {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@property --tw-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-inset-ring-color {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-inset-ring-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@property --tw-ring-inset {
+  syntax: "*";
+  inherits: false;
+}
+@property --tw-ring-offset-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tw-ring-offset-color {
+  syntax: "*";
+  inherits: false;
+  initial-value: #fff;
+}
+@property --tw-ring-offset-shadow {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0 0 #0000;
+}
+@layer properties {
+  @supports ((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
+    *, ::before, ::after, ::backdrop {
+      --tw-shadow: 0 0 #0000;
+      --tw-shadow-color: initial;
+      --tw-shadow-alpha: 100%;
+      --tw-inset-shadow: 0 0 #0000;
+      --tw-inset-shadow-color: initial;
+      --tw-inset-shadow-alpha: 100%;
+      --tw-ring-color: initial;
+      --tw-ring-shadow: 0 0 #0000;
+      --tw-inset-ring-color: initial;
+      --tw-inset-ring-shadow: 0 0 #0000;
+      --tw-ring-inset: initial;
+      --tw-ring-offset-width: 0px;
+      --tw-ring-offset-color: #fff;
+      --tw-ring-offset-shadow: 0 0 #0000;
+    }
+  }
+}
+@@ legacy theme(): @theme inline and reference
+@= "@import \"tailwindcss/theme.css\" layer(theme); @import \"tailwindcss/utilities.css\" layer(utilities);\n@theme inline { --color-brand: #123456; } @theme reference { --color-ref: #654321; } .a { color: theme(colors.brand); background: theme(colors.ref); }"
+@< bg-[theme(colors.brand)] bg-[theme(colors.ref)]
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .bg-\[theme\(colors\.brand\)\] {
+    background-color: #123456;
+  }
+  .bg-\[theme\(colors\.ref\)\] {
+    background-color: #654321;
+  }
+}
+.a {
+  color: #123456;
+  background: #654321;
+}
+@@ legacy theme(): a prefix
+@= "@import \"tailwindcss/theme.css\" layer(theme) prefix(tw); @import \"tailwindcss/utilities.css\" layer(utilities); .a { color: theme(colors.red.500); font-family: theme(fontFamily.mono); } @media (width >= theme(screens.sm)) { .b { color: red; } }"
+@< tw:bg-[theme(colors.red.500)] tw:w-[theme(spacing.4)]
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .tw\:w-\[theme\(spacing\.4\)\] {
+    width: 1rem;
+  }
+  .tw\:bg-\[theme\(colors\.red\.500\)\] {
+    background-color: oklch(63.7% 0.237 25.331);
+  }
+}
+.a {
+  color: oklch(63.7% 0.237 25.331);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
+    monospace;
+}
+@media (width >= 40rem) {
+  .b {
+    color: red;
+  }
+}
+@@ legacy theme(): only its own theme
+@= "@theme { --color-*: initial; --color-only: #000; } @tailwind utilities; .a { color: theme(colors.only); background: theme(colors.red.500, blue); width: theme(spacing.4); font-family: theme(fontFamily.sans); }"
+@< bg-[theme(colors.only)] bg-[theme(colors.red.500)] w-[theme(spacing.4)]
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.w-\[theme\(spacing\.4\)\] {
+  width: 1rem;
+}
+.bg-\[theme\(colors\.only\)\] {
+  background-color: #000;
+}
+.a {
+  color: #000;
+  background: blue;
+  width: 1rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
 }

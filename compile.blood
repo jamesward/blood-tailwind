@@ -130,7 +130,8 @@ priv fn compile_ast_nodes(c: tailwind.Candidate, ds: tailwind.DesignSystem, resp
             }
         } else { true }
         if !ok { return [] }
-        let subst = substitute_node(node, ds.theme)
+        // a `theme(…)` that doesn't resolve makes the candidate nothing
+        let subst = substitute_node(node, ds.theme) catch { tailwind.BadCss { .. } => return [] }
         out.push(Rule { node: subst, order, count, variants: c.variants.clone(), raw: c.raw.clone() })
     }
     out
@@ -266,42 +267,58 @@ priv fn property_sort(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> (
 
 // ---- functions in values ----
 
-/// `node` with `--spacing(…)` and `--theme(…)` in its values and at-rule params evaluated.
-priv fn substitute_node(node: tailwind.Node, theme: tailwind.Theme) -> tailwind.Node {
+/// `node` with `--spacing(…)` and `--theme(…)` in its values and at-rule params evaluated;
+/// fails as Tailwind throws, when a `theme(…)` doesn't resolve.
+priv fn substitute_node(node: tailwind.Node, theme: tailwind.Theme) -> tailwind.Node fails { tailwind.BadCss } {
     match node {
-        .Decl { property, value, important } => tailwind.Node.Decl { property: property.clone(), value: substitute_value(value, theme, false), important },
-        .Rule { selector, nodes } => tailwind.Node.Rule { selector: selector.clone(), nodes: [substitute_node(c, theme) for c in nodes] },
-        .AtRule { name, params, nodes } => {
-            let p = if name == "@media" || name == "@custom-media" || name == "@container" || name == "@supports" { substitute_value(params, theme, true) } else { params.clone() }
-            tailwind.Node.AtRule { name: name.clone(), params: p, nodes: [substitute_node(c, theme) for c in nodes] }
-        },
-        .Context { source, nodes } => tailwind.Node.Context { source: source.clone(), nodes: [substitute_node(c, theme) for c in nodes] },
+        .Decl { property, value, important } => tailwind.Node.Decl { property: property.clone(), value: substitute_value(value, theme, false)?, important },
+        .Rule { selector, nodes } => tailwind.Node.Rule { selector: selector.clone(), nodes: substitute_all(nodes, theme)? },
+        .AtRule { name, params, nodes } => tailwind.Node.AtRule { name: name.clone(), params: tailwind.try_substitute_at_rule_params(name, params, theme)?, nodes: substitute_all(nodes, theme)? },
+        .Context { source, nodes } => tailwind.Node.Context { source: source.clone(), nodes: substitute_all(nodes, theme)? },
         other => other.clone(),
     }
+}
+
+priv fn substitute_all(nodes: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    let out: Vec<tailwind.Node> = []
+    for c in nodes { out.push(substitute_node(c, theme)?) }
+    out
 }
 
 /// Whether `value` calls one of Tailwind's CSS functions: `--spacing(…)`, `--theme(…)`, `theme(…)`, `--alpha(…)`.
 pub fn tailwind.has_css_function(value: str) -> bool { value.contains("--spacing(") || value.contains("theme(") || value.contains("--alpha(") }
 
-/// `value` with Tailwind's CSS functions evaluated; `in_at_rule` inlines theme values.
-pub fn tailwind.substitute_functions(value: str, theme: tailwind.Theme) -> str { substitute_value(value, theme, false) }
-
-priv fn substitute_value(value: str, theme: tailwind.Theme, in_at_rule: bool) -> str {
-    if !tailwind.has_css_function(value) { return value.clone() }
-    tailwind.value_to_css(substitute_nodes(tailwind.parse_value(value), theme, in_at_rule))
+/// `value` with Tailwind's CSS functions evaluated. A `theme(…)` that doesn't resolve leaves
+/// `value` as it is (`try_substitute_functions` fails).
+pub fn tailwind.substitute_functions(value: str, theme: tailwind.Theme) -> str {
+    substitute_value(value, theme, false) catch { tailwind.BadCss { .. } => value.clone() }
 }
 
-priv fn substitute_nodes(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, in_at_rule: bool) -> Vec<tailwind.Value> {
+/// `value` with Tailwind's CSS functions evaluated; fails with the error Tailwind throws, as when
+/// a `theme(…)` doesn't resolve.
+pub fn tailwind.try_substitute_functions(value: str, theme: tailwind.Theme) -> str fails { tailwind.BadCss } { substitute_value(value, theme, false)? }
+
+/// `value` with the CSS functions evaluated; `in_at_rule` inlines theme values.
+priv fn substitute_value(value: str, theme: tailwind.Theme, in_at_rule: bool) -> str fails { tailwind.BadCss } {
+    if !tailwind.has_css_function(value) { return value.clone() }
+    tailwind.value_to_css(substitute_nodes(tailwind.parse_value(value), theme, in_at_rule, 0)?)
+}
+
+/// `nodes` with the CSS functions in them evaluated, and those in what they give, as Tailwind's
+/// walk visits the nodes it replaces one with. Past `depth` 100 (a theme value that refers to
+/// itself, where Tailwind never ends) it fails.
+priv fn substitute_nodes(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, in_at_rule: bool, depth: u64) -> Vec<tailwind.Value> fails { tailwind.BadCss } {
+    if depth > 100 { fail tailwind.BadCss { reason: "Exceeded maximum recursion depth while evaluating CSS functions" } }
     let out: Vec<tailwind.Value> = []
     for n in nodes {
         match n {
             .Function { value: name, nodes: args } => {
                 if name == "--spacing" || name == "--theme" || name == "theme" || name == "--alpha" {
                     let parts = [p.trim() for p in tailwind.segment(tailwind.value_to_css(args).trim(), ',')]
-                    let result = css_function(name, parts, theme, in_at_rule)
-                    for r in tailwind.parse_value(result) { out.push(r.clone()) }
+                    let result = css_function(name, parts, theme, in_at_rule)?
+                    for r in substitute_nodes(tailwind.parse_value(result), theme, in_at_rule, depth + 1)? { out.push(r.clone()) }
                 } else {
-                    out.push(tailwind.Value.Function { value: name.clone(), nodes: substitute_nodes(args, theme, in_at_rule) })
+                    out.push(tailwind.Value.Function { value: name.clone(), nodes: substitute_nodes(args, theme, in_at_rule, depth)? })
                 }
             },
             other => out.push(other.clone()),
@@ -310,7 +327,8 @@ priv fn substitute_nodes(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, in_a
     out
 }
 
-priv fn css_function(name: str, args: Vec<str>, theme: tailwind.Theme, in_at_rule: bool) -> str {
+/// What CSS function `name` of `args` gives.
+priv fn css_function(name: str, args: Vec<str>, theme: tailwind.Theme, in_at_rule: bool) -> str fails { tailwind.BadCss } {
     match name {
         "--spacing" => {
             let value = if args.is_empty() { "" } else { args[0].clone() }
@@ -326,10 +344,14 @@ priv fn css_function(name: str, args: Vec<str>, theme: tailwind.Theme, in_at_rul
             if parts.len() != 2 { return std.text.join(args, ", ") }
             tailwind.with_alpha(parts[0].trim(), parts[1].trim())
         },
-        // the legacy `theme(…)`: always inline, its fallbacks when the theme has no value
+        // the legacy `theme(…)`: always inline, its fallbacks when the theme has no value; a path
+        // not starting with `--` is Tailwind 3's (`colors.red.500`)
         "theme" => {
             let path = if args.is_empty() { "" } else { unquote(args[0]) }
-            resolve_theme_value(path, theme, true) ?? std.text.join(args.slice(std.num.min(1, args.len()), args.len()), ", ")
+            let resolved = if path.starts_with("--") { resolve_theme_value(path, theme, true) } else { tailwind.legacy_theme_value(path, theme) }
+            if resolved is .Some(r) && !r.is_empty() { return r }
+            if args.len() > 1 { return std.text.join(args.slice(1, args.len()), ", ") }
+            fail tailwind.BadCss { reason: "Could not resolve value for theme function: `theme(${path})`. Consider checking if the path is correct or provide a fallback value to silence this error." }
         },
         _ => {
             let path = if args.is_empty() { "" } else { args[0].clone() }
@@ -350,11 +372,29 @@ priv fn css_function(name: str, args: Vec<str>, theme: tailwind.Theme, in_at_rul
 }
 
 /// `s` without the quotes around it: Tailwind's `eventuallyUnquote`.
+/// The first and last characters go, whatever the last is, and `\` before the quote or a `\`.
 priv fn unquote(s: str) -> str {
-    if s.len() < 2 { return s.clone() }
+    if s.is_empty() { return s.clone() }
     let q = s.byte(0)
-    if (q != '"' && q != '\'') || s.byte(s.len() - 1) != q { return s.clone() }
-    s[1..s.len() - 1].clone()
+    if q != '"' && q != '\'' { return s.clone() }
+    let out = ""
+    let end = s.floor_char_boundary(if s.len() > 1 { s.len() - 1 } else { 1 })
+    let stop = end
+    let from: u64 = 1
+    let i: u64 = 1
+    while i < end {
+        if s.byte(i) == '\\' && i + 1 < s.len() && (s.byte(i + 1) == q || s.byte(i + 1) == '\\') {
+            out.push(s[from..i])
+            from = i + 1
+            // an escaped last character is kept
+            if i + 1 >= end { stop = s.len() }
+            i += 2
+            continue
+        }
+        i += 1
+    }
+    if from < stop { out.push(s[from..stop]) }
+    out
 }
 
 priv fn resolve_theme_value(path: str, theme: tailwind.Theme, inline: bool) -> Option<str> {
@@ -389,7 +429,14 @@ priv fn inject_fallback(nodes: Vec<tailwind.Value>, fallback: str) -> Vec<tailwi
     out
 }
 
-/// `params` of at-rule `name` with Tailwind's CSS functions evaluated, theme values inlined.
+/// `params` of at-rule `name` with Tailwind's CSS functions evaluated, theme values inlined. A
+/// `theme(…)` that doesn't resolve leaves them as they are (`try_substitute_at_rule_params`
+/// fails).
 pub fn tailwind.substitute_at_rule_params(name: str, params: str, theme: tailwind.Theme) -> str {
-    if name == "@media" || name == "@custom-media" || name == "@container" || name == "@supports" { substitute_value(params, theme, true) } else { params.clone() }
+    tailwind.try_substitute_at_rule_params(name, params, theme) catch { tailwind.BadCss { .. } => params.clone() }
+}
+
+/// `substitute_at_rule_params`, failing with the error Tailwind throws.
+pub fn tailwind.try_substitute_at_rule_params(name: str, params: str, theme: tailwind.Theme) -> str fails { tailwind.BadCss } {
+    if name == "@media" || name == "@custom-media" || name == "@container" || name == "@supports" { substitute_value(params, theme, true)? } else { params.clone() }
 }

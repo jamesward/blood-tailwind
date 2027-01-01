@@ -100,7 +100,7 @@ All of Tailwind 4.3.5's utilities and variants; in a stylesheet, `@import` of Ta
 stylesheets (with `layer(…)`, `theme(…)`, `important`, `reference`), `@reference`, `@theme` (with
 its options and `@keyframes`), `@utility`, `@custom-variant`, `@variant`, `@apply`,
 `@source inline(…)` and `@source not inline(…)`, and the CSS functions `--theme()`, `--spacing()`,
-`--alpha()` and `theme()`, and a theme `prefix(…)` (`@import "tailwindcss" prefix(tw)`, whose
+`--alpha()` and `theme()` (with Tailwind 3's paths too: `theme(colors.red.500)`, `theme(spacing.4)`, on Tailwind 3's default theme and yours), and a theme `prefix(…)` (`@import "tailwindcss" prefix(tw)`, whose
 classes are `tw:flex`). Not supported: importing other files (a compiled program reads no files),
 and `@plugin` and `@config` (JavaScript).
 

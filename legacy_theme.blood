@@ -1,0 +1,629 @@
+/// Tailwind 3's `theme(…)` paths (`theme(colors.red.500)`, `theme(spacing[2.5])`,
+/// `theme(colors.red.500 / 50%)`): what the design system's `resolveThemeValue` does for a path not
+/// starting with `--` once `compat/apply-compat-hooks.ts`'s `upgradeToFullPluginSupport` has run
+/// with no JavaScript config. That resolves `createCompatConfig` (Tailwind 3's default theme,
+/// `compat/default-theme.ts`, with the CSS theme's namespaces) through `resolveConfig`, then looks
+/// the path up with the plugin API's `theme()` (`compat/plugin-functions.ts`), where the CSS
+/// theme's values win.
+///
+/// Nothing else of the upgrade shows with no config: the user config it applies to the theme is
+/// empty, and the only plugin, `darkModePlugin`, does nothing without `darkMode`. The resolved
+/// config isn't kept: each lookup computes the parts of it the path reads from the `Theme`.
+namespace tailwind
+
+/// A JavaScript value, as the config holds them.
+priv enum LtValue {
+    /// `null`, and `undefined` where the two behave alike.
+    Null,
+    Str { value: str },
+    /// A number: the `ThemeOptions` flags of `__CSS_VALUES__`.
+    Num { value: u64 },
+    Arr { items: Vec<LtValue> },
+    /// An object, its keys in the order they were set.
+    Obj { entries: Vec<(str, LtValue)> },
+    /// A function: the `__BARE_VALUE__` handlers of the default theme.
+    Fn,
+}
+
+/// A top-level value of the default theme: a value, or a function of `theme`.
+priv enum LtThunk {
+    Value { value: LtValue },
+    /// `({ theme }) => theme('key')`
+    Theme { key: str },
+    /// `({ theme }) => ({ ...theme('key'), key: value, … })`
+    Spread { parts: Vec<LtPart> },
+}
+
+/// A part of an object literal: a spread of `theme('key')`, or an entry.
+priv enum LtPart {
+    Theme { key: str },
+    Entry { key: str, value: LtValue },
+}
+
+/// `ThemeOptions.DEFAULT`, the flag `@theme default` sets.
+priv fn lt_default_flag() -> u64 { 4 }
+
+priv fn lt_str(s: str) -> LtValue { LtValue.Str { value: s.clone() } }
+
+priv fn lt_arr(items: Vec<LtValue>) -> LtValue { LtValue.Arr { items: items.clone() } }
+
+priv fn lt_obj(entries: Vec<(str, LtValue)>) -> LtValue { LtValue.Obj { entries: entries.clone() } }
+
+/// What the legacy `theme(path)` CSS function resolves `path` to (the path unquoted, not starting
+/// with `--`), or `.None` when it resolves to nothing (Tailwind then throws, or uses the
+/// fallback): an object's `DEFAULT`, a pair's first value, a list joined by commas, a string.
+pub fn tailwind.legacy_theme_value(path: str, theme: tailwind.Theme) -> Option<str> {
+    let v = lt_theme(path, theme, LtValue.Null)
+    // If we're dealing with an object that has the `DEFAULT` key, unwrap it to the default value
+    // first. This happens for namespace root lookups where the CSS theme defines a bare value,
+    // e.g. `--shadow` resolved via `theme('shadow')`.
+    if v is .Obj { .. } {
+        if lt_own(v, "DEFAULT") is .Some(d) { v = d }
+    }
+    let out = match v {
+        // When a tuple is returned, return the first element
+        .Arr { items } => {
+            if items.len() == 2 {
+                if items[0] is .Null { return .None }
+                lt_to_string(items[0])
+            } else {
+                // Arrays get serialized into a comma-separated lists
+                std.text.join([lt_to_string(i) for i in items], ", ")
+            }
+        },
+        .Str { value } => value.clone(),
+        // objects (and namespace maps) are treated as non-resolved values
+        _ => return .None,
+    }
+    if out.is_empty() { return .None }
+    .Some(out)
+}
+
+/// JavaScript's `String(v)`, as `join` writes an array's items.
+priv fn lt_to_string(v: LtValue) -> str {
+    match v {
+        .Null => "",
+        .Str { value } => value.clone(),
+        .Num { value } => "${value}",
+        .Arr { items } => std.text.join([lt_to_string(i) for i in items], ","),
+        .Obj { .. } => "[object Object]",
+        .Fn => "",
+    }
+}
+
+// ---- the plugin API's `theme()` (`createThemeFn`) ----
+
+/// `theme(path, fallback)`: the value at key path `path` (with an eventual `/alpha` modifier),
+/// from the CSS theme and the resolved config, or `fallback` when it has none.
+priv fn lt_theme(path: str, theme: tailwind.Theme, fallback: LtValue) -> LtValue {
+    // Extract an eventual modifier from the path. e.g.:
+    // - "colors.red.500 / 50%" -> "50%"
+    // - "foo/bar/baz/50%"      -> "50%"
+    let p = path.clone()
+    let modifier = ""
+    let slash = std.text.rfind(p, "/") catch { NotFound {} => std.u64.MAX }
+    if slash != std.u64.MAX {
+        modifier = p[slash + 1..p.len()].trim()
+        p = p[0..slash].trim()
+    }
+    let keypath = lt_key_path(p)
+    let (css, options) = lt_read_css(theme, keypath)
+    let config = lt_get(.None, keypath, theme) ?? LtValue.Null
+    if config is .Str { value } {
+        let i = value.find("<alpha-value>") catch { NotFound {} => std.u64.MAX }
+        if i != std.u64.MAX { config = lt_str("${value[0..i]}1${value[i + 13..value.len()]}") }
+    }
+    let resolved = lt_combine(keypath, css, options, config)
+    // Apply the opacity modifier if present
+    if !modifier.is_empty() {
+        if resolved is .Str { value } { resolved = lt_str(tailwind.with_alpha(value, modifier)) }
+    }
+    if resolved is .Null { return fallback.clone() }
+    resolved
+}
+
+/// The value of key path `keypath` from its CSS value and options (`lt_read_css`) and its config
+/// value.
+priv fn lt_combine(keypath: Vec<str>, css_value: LtValue, options: LtValue, config: LtValue) -> LtValue {
+    // Resolved to a primitive value.
+    if css_value is .Str { .. } {
+        if options is .Num { value } && value & lt_default_flag() != 0 {
+            if config is .Null { return css_value.clone() }
+            return config.clone()
+        }
+        return css_value.clone()
+    }
+    if config is .Obj { entries } {
+        // We want to make sure that we don't mutate the original config value.
+        let copy = entries.clone()
+        let css = css_value.clone()
+        let css_values = lt_own(config, "__CSS_VALUES__")
+        // There is no `cssValue`, which means we can back-fill it with values from the
+        // `configValue`.
+        if css is .Null && css_values is .Some(cv) {
+            let local: Vec<(str, LtValue)> = []
+            for key in lt_keys(cv) {
+                lt_set(mut local, key, lt_own(config, key) ?? LtValue.Null)
+                lt_remove(mut copy, key)
+            }
+            css = LtValue.Obj { entries: local }
+        }
+        for key in lt_keys(css) {
+            if key == "__CSS_VALUES__" { continue }
+            // If the value is coming from a default source (`@theme default`), then we keep the
+            // value from the JS config (which is also a default source, but wins over the
+            // built-in defaults).
+            if css_values is .Some(cv) && lt_is_default(lt_own(cv, key)) {
+                let parts = key.split("-")
+                if lt_get(.Some(LtValue.Obj { entries: copy.clone() }), parts, tailwind.Theme.new()).is_some() { continue }
+            }
+            // CSS values from `@theme` win over values from the config
+            lt_set(mut copy, tailwind.unescape(key), lt_own(css, key) ?? LtValue.Null)
+        }
+        return LtValue.Obj { entries: copy }
+    }
+    // Handle the tuple case
+    if css_value is .Arr { items: css_items } && options is .Arr { items: option_items } && config is .Arr { items: config_items } {
+        let base = css_items.get_cloned(0) ?? LtValue.Null
+        let extra = css_items.get_cloned(1) ?? LtValue.Null
+        // Values from the config overwrite any default values from the CSS theme
+        if lt_is_default(option_items.get_cloned(0)) {
+            let c = config_items.get_cloned(0) ?? LtValue.Null
+            if !(c is .Null) { base = c }
+        }
+        let extra_options = option_items.get_cloned(1) ?? LtValue.Null
+        let config_extra = config_items.get_cloned(1) ?? LtValue.Null
+        if extra is .Obj { entries: extra_entries } {
+            let out = extra_entries.clone()
+            for key in lt_keys(extra) {
+                if !lt_is_default(lt_own(extra_options, key)) { continue }
+                let c = lt_own(config_extra, key) ?? LtValue.Null
+                if !(c is .Null) { lt_set(mut out, key, c) }
+            }
+            extra = LtValue.Obj { entries: out }
+        }
+        return lt_arr([base, extra])
+    }
+    // If `--color-foo` and `--color-foo-bar` are both defined, `colors.foo` produces a synthetic
+    // object; prefer `DEFAULT` instead of exposing the object. This only applies to lookups of a
+    // specific key (e.g. `colors.foo`): a namespace root lookup (e.g. `theme('shadow')`) resolves
+    // to the whole namespace as an object, like in v3.
+    if keypath.len() > 1 && css_value is .Obj { .. } {
+        if lt_own(css_value, "DEFAULT") is .Some(d) { return d }
+    }
+    // Values from CSS take precedence over values from the config
+    if css_value is .Null { return config.clone() }
+    css_value.clone()
+}
+
+/// Whether theme options `v` (a number) have `ThemeOptions.DEFAULT`: `v & ThemeOptions.DEFAULT`.
+priv fn lt_is_default(v: Option<LtValue>) -> bool {
+    let .Some(.Num { value }) = v else { return false }
+    value & lt_default_flag() != 0
+}
+
+/// The CSS theme's value of key path `path` and its options: a variable's value, or the variables
+/// of the namespace the path names as an object (`{ DEFAULT, "red-500", … }`, nested variables
+/// as `[value, { lineHeight }]` pairs) with their options under `__CSS_VALUES__`; `Null` when it
+/// has none. Tailwind's `readFromCss`.
+priv fn lt_read_css(theme: tailwind.Theme, path: Vec<str>) -> (LtValue, LtValue) {
+    // `--color-red-500` should resolve to the theme variable directly, no look up and handling
+    // of nested objects is required.
+    if path.len() == 1 && path[0].starts_with("--") {
+        let v = match theme.get([path[0].clone()]) { .Some(s) => lt_str(s), .None => LtValue.Null }
+        return (v, LtValue.Num { value: lt_options(theme, path[0]) })
+    }
+    let theme_key = lt_css_property(path) ?? "null"
+    let ns = theme.namespace("--${theme_key}")
+    if ns.is_empty() { return (LtValue.Null, LtValue.Num { value: 0 }) }
+    // the namespace's own variable is keyed by `null`, which no variable's name can be
+    let none = "\u{0}"
+    let map: Vec<(str, LtValue)> = []
+    let options: Vec<(str, LtValue)> = []
+    let nested: Vec<(str, Vec<(str, LtValue)>, Vec<(str, LtValue)>)> = []
+    for (k, value) in ns {
+        let key = match k { .Some(s) => s.clone(), .None => "" }
+        // Non-nested values can be set directly
+        if key.is_empty() || !key.contains("--") {
+            let name = if k.is_none() { none } else { key }
+            lt_set(mut map, name, lt_str(value))
+            let variable = if key.is_empty() { "--${theme_key}" } else { "--${theme_key}-${key}" }
+            lt_set(mut options, name, LtValue.Num { value: lt_options(theme, variable) })
+            continue
+        }
+        // Nested values are stored separately
+        let i = key.find("--") catch { NotFound {} => 0 }
+        let main = if i == 0 { none.clone() } else { key[0..i].clone() }
+        let nested_key = lt_camel(key[i + 2..key.len()])
+        let flags = LtValue.Num { value: lt_options(theme, "--${theme_key}${key}") }
+        let at = for j in 0..nested.len() { if nested[j].0 == main { break j } } else { std.u64.MAX }
+        if at == std.u64.MAX {
+            let values: Vec<(str, LtValue)> = []
+            let flag_values: Vec<(str, LtValue)> = []
+            nested.push((main, values, flag_values))
+            at = nested.len() - 1
+        }
+        let (m, values, flag_values) = nested[at].clone()
+        lt_set(mut values, nested_key, lt_str(value))
+        lt_set(mut flag_values, nested_key, flags)
+        nested[at] = (m, values, flag_values)
+    }
+    let base_options = LtValue.Num { value: lt_options(theme, "--${theme_key}") }
+    for (key, values, flag_values) in nested {
+        let .Some(.Str { value }) = lt_lookup(map, key) else { continue }
+        lt_set(mut map, key, lt_arr([lt_str(value), LtValue.Obj { entries: values.clone() }]))
+        lt_set(mut options, key, lt_arr([base_options.clone(), LtValue.Obj { entries: flag_values.clone() }]))
+    }
+    // We have to turn the map into object-like structure for v3 compatibility
+    let obj: Vec<(str, LtValue)> = []
+    let options_obj: Vec<(str, LtValue)> = []
+    for (key, value) in map { lt_set(mut obj, if key == none { "DEFAULT" } else { key }, value) }
+    for (key, value) in options { lt_set(mut options_obj, if key == none { "DEFAULT" } else { key }, value) }
+    // If the request looked like `theme('animation.DEFAULT')` it would have been turned into a
+    // lookup for `--animation-*` so we should extract the value for the `DEFAULT` key from the
+    // list of possible values. If there is no `DEFAULT` in the list, there is no match.
+    if path[path.len() - 1] == "DEFAULT" {
+        return (lt_lookup(obj, "DEFAULT") ?? LtValue.Null, lt_lookup(options_obj, "DEFAULT") ?? LtValue.Num { value: 0 })
+    }
+    // The request looked like `theme('animation.spin')` and was turned into a lookup for
+    // `--animation-spin-*` which had only one entry which means it should be returned directly.
+    // A namespace root lookup like `theme('shadow')` keeps the object shape (`{ DEFAULT: … }`).
+    if path.len() > 1 && obj.len() == 1 && obj[0].0 == "DEFAULT" {
+        return (obj[0].1.clone(), lt_lookup(options_obj, "DEFAULT") ?? LtValue.Num { value: 0 })
+    }
+    // Attach the CSS values to the object for later use.
+    lt_set(mut obj, "__CSS_VALUES__", LtValue.Obj { entries: options_obj.clone() })
+    (LtValue.Obj { entries: obj }, LtValue.Obj { entries: options_obj })
+}
+
+/// Theme variable `key`'s options as `ThemeOptions` flags: `theme.getOptions(key)`. Like
+/// Tailwind's, it drops a prefix's length from `key` whether or not `key` has the prefix, so with
+/// one the unprefixed names it's given have no options.
+priv fn lt_options(theme: tailwind.Theme, key: str) -> u64 {
+    let k = key.clone()
+    if theme.prefix is .Some(p) {
+        let from = k.floor_char_boundary(std.num.min(3 + p.len(), k.len()))
+        k = "--${k[from..k.len()]}"
+    }
+    let .Some(v) = theme.values.get_view(tailwind.unescape(k)) else { return 0 }
+    let o = v.options
+    let flags: u64 = 0
+    if o.inline { flags += 1 }
+    if o.reference { flags += 2 }
+    if o.default { flags += 4 }
+    if o.static_ { flags += 8 }
+    flags
+}
+
+/// `s` with each `-x` as `X`: `line-height` as `lineHeight`.
+priv fn lt_camel(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '-' && i + 1 < s.len() && lt_is_lower(s.byte(i + 1)) {
+            out.push(std.text.ascii_upper_str(s[i + 1..i + 2].clone()))
+            i += 2
+            continue
+        }
+        out.push(s[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+priv fn lt_is_lower(c: u8) -> bool { c >= 'a' && c <= 'z' }
+
+priv fn lt_is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+/// A key path as a theme variable's name without its `--`: `colors.red.500` as `color-red-500`,
+/// `fontSize.xs.1.lineHeight` as `text-xs--line-height`; `.None` for one the theme can't have.
+/// Tailwind's `keyPathToCssProperty`.
+priv fn lt_css_property(path: Vec<str>) -> Option<str> {
+    // In some special cases the `DEFAULT` key did not map to a "default" utility, e.g.
+    // `ringColor.DEFAULT` was used for all ring utilities as the color when one wasn't specified.
+    // We place these specialty values under the `--default-*` namespace.
+    let special = match path[0] {
+        "borderWidth" => "border-width",
+        "outlineWidth" => "outline-width",
+        "ringColor" => "ring-color",
+        "ringWidth" => "ring-width",
+        "transitionDuration" => "transition-duration",
+        "transitionTimingFunction" => "transition-timing-function",
+        _ => "",
+    }
+    if !special.is_empty() && path.len() > 1 && path[1] == "DEFAULT" { return .Some("default-${special}") }
+    // The legacy container component config should not be included in the Theme
+    if path[0] == "container" { return .None }
+    for part in path {
+        if !lt_is_valid_key(part) { return .None }
+    }
+    // Map old v3 namespaces to new theme namespaces
+    let ns = match path[0] {
+        "animation" => "animate",
+        "aspectRatio" => "aspect",
+        "borderRadius" => "radius",
+        "boxShadow" => "shadow",
+        "colors" => "color",
+        "containers" => "container",
+        "fontFamily" => "font",
+        "fontSize" => "text",
+        "letterSpacing" => "tracking",
+        "lineHeight" => "leading",
+        "maxWidth" => "container",
+        "screens" => "breakpoint",
+        "transitionTimingFunction" => "ease",
+        _ => "",
+    }
+    let parts: Vec<str> = []
+    for idx in 0..path.len() {
+        let part = if idx == 0 && !ns.is_empty() { ns.clone() } else { path[idx].clone() }
+        // [1] moves into the nested object tuple: an empty part makes two dashes when joined.
+        if part == "1" && idx != path.len() - 1 { part = "" }
+        part = part.replace(".", "_")
+        // The namespace, tuple keys (with a leading `-`) and `lineHeight` are kebab-cased.
+        if idx == 0 || part.starts_with("-") || part == "lineHeight" { part = lt_kebab(part) }
+        // Remove the `DEFAULT` key at the end of a path
+        if part == "DEFAULT" && idx == path.len() - 1 { continue }
+        parts.push(part)
+    }
+    .Some(std.text.join(parts, "-"))
+}
+
+/// `/^[a-zA-Z0-9-_%/.]+$/`
+priv fn lt_is_valid_key(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = lt_is_lower(c) || lt_is_upper(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '%' || c == '/' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+/// `s` with each `aB` as `a-b`: `backgroundColor` as `background-color`.
+priv fn lt_kebab(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if i + 1 < s.len() && lt_is_lower(s.byte(i)) && lt_is_upper(s.byte(i + 1)) {
+            out.push(s[i..i + 1])
+            out.push("-")
+            out.push(std.text.ascii_lower_str(s[i + 1..i + 2].clone()))
+            i += 2
+            continue
+        }
+        out.push(s[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+/// A path as its keys: `a.b[c.d].e` as `a`, `b`, `c.d`, `e`. Tailwind's `toKeyPath`.
+priv fn lt_key_path(path: str) -> Vec<str> {
+    let keypath: Vec<str> = []
+    for part in tailwind.segment(path, '.') {
+        if !part.contains("[") {
+            keypath.push(part.clone())
+            continue
+        }
+        let current: u64 = 0
+        loop {
+            let left = part.find_from("[", current) catch { NotFound {} => break }
+            let right = part.find_from("]", left) catch { NotFound {} => break }
+            // Add the part before the bracket as a key
+            if left > current { keypath.push(part[current..left].clone()) }
+            // Add the part inside the bracket as a key
+            keypath.push(part[left + 1..right].clone())
+            current = right + 1
+        }
+        // Add the part after the last bracket as a key
+        if current < part.len() { keypath.push(part[current..part.len()].clone()) }
+    }
+    keypath
+}
+
+// ---- values ----
+
+/// The value of own key `key` of `v`: an object's entry, an array's item.
+priv fn lt_own(v: LtValue, key: str) -> Option<LtValue> {
+    match v {
+        .Obj { entries } => lt_lookup(entries, key),
+        .Arr { items } => {
+            let i = std.num.parse_u64(key) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if "${i}" != key { return .None }
+            items.get_cloned(i)
+        },
+        _ => .None,
+    }
+}
+
+priv fn lt_lookup(entries: Vec<(str, LtValue)>, key: str) -> Option<LtValue> {
+    for (k, v) in entries {
+        if k == key { return .Some(v.clone()) }
+    }
+    .None
+}
+
+/// `obj[key] = value`: in place when it has `key`, last when not.
+priv fn lt_set(mut entries: Vec<(str, LtValue)>, key: str, value: LtValue) {
+    for i in 0..entries.len() {
+        if entries[i].0 == key {
+            entries[i] = (key.clone(), value.clone())
+            return
+        }
+    }
+    entries.push((key.clone(), value.clone()))
+}
+
+/// `delete obj[key]`
+priv fn lt_remove(mut entries: Vec<(str, LtValue)>, key: str) {
+    let kept: Vec<(str, LtValue)> = []
+    for (k, v) in entries {
+        if k != key { kept.push((k.clone(), v.clone())) }
+    }
+    entries = kept
+}
+
+/// The keys `for (key in v)` visits: an object's, an array's indexes.
+priv fn lt_keys(v: LtValue) -> Vec<str> {
+    match v {
+        .Obj { entries } => [e.0.clone() for e in entries],
+        .Arr { items } => ["${i}" for i in 0..items.len()],
+        _ => [],
+    }
+}
+
+/// The value at key path `path` from `start` (the resolved theme when `.None`), a key it doesn't
+/// have joined to the next with `-`: `colors.red.500` finds `colors["red-500"]`. `.None` for
+/// `undefined`. Tailwind's `get`.
+priv fn lt_get(start: Option<LtValue>, path: Vec<str>, theme: tailwind.Theme) -> Option<LtValue> {
+    let keys = path.clone()
+    let current = start.clone()
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        let next = match current {
+            .None => lt_root(key, theme),
+            .Some(v) => lt_own(v, key),
+        }
+        let .Some(n) = next else {
+            // The key does not exist so concatenate it with the next key.
+            if i + 1 >= keys.len() { return .None }
+            keys[i + 1] = "${key}-${keys[i + 1]}"
+            continue
+        }
+        current = .Some(n)
+    }
+    current
+}
+
+// ---- the resolved config (`resolveConfig` of `createCompatConfig`) ----
+
+/// Top-level key `key` of the resolved theme, `.None` when it has none: the default theme's
+/// value (the CSS theme's colors for `colors`), deep merged with `createCompatConfig`'s extension
+/// of it.
+priv fn lt_root(key: str, theme: tailwind.Theme) -> Option<LtValue> {
+    let base = if key == "colors" {
+        // We don't want to define the color namespace unless it is in the CSS theme, so only
+        // colors from the CSS theme are allowed.
+        lt_theme("color", theme, lt_obj([]))
+    } else {
+        let .Some(thunk) = lt_default_theme(key) else { return .None }
+        lt_eval(thunk, theme)
+    }
+    let value = match lt_extension(key, theme) {
+        .Some(ext) => LtValue.Obj { entries: lt_deep_merge([], [base, ext]) },
+        .None => base,
+    }
+    // Turn {min: '123px'} into '123px' in screens
+    if key == "screens" && value is .Obj { entries } {
+        let out = entries.clone()
+        for i in 0..out.len() {
+            let screen = out[i].1.clone()
+            if !(screen is .Obj { .. }) { continue }
+            if lt_own(screen, "raw").is_some() || lt_own(screen, "max").is_some() { continue }
+            let .Some(min) = lt_own(screen, "min") else { continue }
+            out[i] = (out[i].0.clone(), min)
+        }
+        value = LtValue.Obj { entries: out }
+    }
+    .Some(value)
+}
+
+/// What `createCompatConfig` extends top-level key `key` with: the CSS theme's namespace.
+priv fn lt_extension(key: str, theme: tailwind.Theme) -> Option<LtValue> {
+    let ns = match key {
+        "fontSize" => "text",
+        "boxShadow" => "shadow",
+        "animation" => "animate",
+        "aspectRatio" => "aspect",
+        "borderRadius" => "radius",
+        "screens" => "breakpoint",
+        "letterSpacing" => "tracking",
+        "lineHeight" => "leading",
+        "maxWidth" => "container",
+        "transitionDuration" => return .Some(lt_obj([("DEFAULT", lt_theme_get(theme, "--default-transition-duration"))])),
+        "transitionTimingFunction" => return .Some(lt_obj([("DEFAULT", lt_theme_get(theme, "--default-transition-timing-function"))])),
+        _ => return .None,
+    }
+    let entries: Vec<(str, LtValue)> = []
+    lt_spread(mut entries, lt_theme(ns, theme, lt_obj([])))
+    .Some(LtValue.Obj { entries })
+}
+
+/// `cssTheme.get([key]) ?? null`
+priv fn lt_theme_get(theme: tailwind.Theme, key: str) -> LtValue {
+    match theme.get([key.clone()]) { .Some(v) => lt_str(v), .None => LtValue.Null }
+}
+
+/// A default theme value, its functions called.
+priv fn lt_eval(thunk: LtThunk, theme: tailwind.Theme) -> LtValue {
+    match thunk {
+        .Value { value } => value.clone(),
+        .Theme { key } => lt_theme(key, theme, LtValue.Null),
+        .Spread { parts } => {
+            let entries: Vec<(str, LtValue)> = []
+            for part in parts {
+                match part {
+                    .Theme { key } => lt_spread(mut entries, lt_theme(key, theme, LtValue.Null)),
+                    .Entry { key, value } => lt_set(mut entries, key, value),
+                }
+            }
+            LtValue.Obj { entries }
+        },
+    }
+}
+
+/// `{ ...v }` into `entries`: an object's entries, an array's items by index, a string's
+/// characters.
+priv fn lt_spread(mut entries: Vec<(str, LtValue)>, v: LtValue) {
+    match v {
+        .Obj { entries: e } => { for (k, x) in e { lt_set(mut entries, k, x) } },
+        .Arr { items } => { for i in 0..items.len() { lt_set(mut entries, "${i}", items[i]) } },
+        .Str { value } => { for i in 0..value.len() { lt_set(mut entries, "${i}", lt_str(value[i..i + 1].clone())) } },
+        _ => {},
+    }
+}
+
+/// `deepMerge(target, sources, mergeThemeExtension)`: each source's entries over the target's,
+/// objects merged, arrays of objects concatenated and other arrays replacing.
+priv fn lt_deep_merge(target: Vec<(str, LtValue)>, sources: Vec<LtValue>) -> Vec<(str, LtValue)> {
+    let out = target.clone()
+    for source in sources {
+        let .Obj { entries } = source else { continue }
+        for (k, v) in entries {
+            let existing = lt_lookup(out, k)
+            if lt_merge_extension(existing, v) is .Some(merged) {
+                lt_set(mut out, k, merged)
+            } else if existing is .Some(.Obj { entries: a }) && v is .Obj { .. } {
+                lt_set(mut out, k, LtValue.Obj { entries: lt_deep_merge([], [LtValue.Obj { entries: a.clone() }, v.clone()]) })
+            } else {
+                lt_set(mut out, k, v)
+            }
+        }
+    }
+    out
+}
+
+/// `mergeThemeExtension`, or `.None` for the default merge.
+priv fn lt_merge_extension(theme_value: Option<LtValue>, extension: LtValue) -> Option<LtValue> {
+    // When we have an array of objects, we do want to merge it
+    if theme_value is .Some(.Arr { items }) && items.get_cloned(0) is .Some(.Obj { .. }) {
+        let out = items.clone()
+        match extension {
+            .Arr { items: more } => { for x in more { out.push(x.clone()) } },
+            other => out.push(other.clone()),
+        }
+        return .Some(LtValue.Arr { items: out })
+    }
+    let .Arr { items: ext } = extension else { return .None }
+    // When the incoming value is an array, and the existing config is an object, prepend the
+    // existing object
+    if ext.get_cloned(0) is .Some(.Obj { .. }) && theme_value is .Some(.Obj { entries }) {
+        let out: Vec<LtValue> = [LtValue.Obj { entries: entries.clone() }]
+        for x in ext { out.push(x.clone()) }
+        return .Some(LtValue.Arr { items: out })
+    }
+    // Override arrays (for example for font-families, box-shadows, ...)
+    .Some(extension.clone())
+}
