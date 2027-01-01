@@ -207,6 +207,9 @@ priv fn apply_expand(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> Ve
 
 /// Why `@apply` can't apply `candidate`, as Tailwind says it.
 priv fn apply_error(candidate: str, ds: tailwind.DesignSystem) -> str {
+    if ds.theme.prefix is .Some(p) {
+        if !candidate.starts_with(p) { return "Cannot apply unprefixed utility class `${candidate}`. Did you mean `${p}:${candidate}`?" }
+    }
     if ds.ignored.contains(candidate) {
         return "Cannot apply utility class `${candidate}` because it has been explicitly disabled: https://tailwindcss.com/docs/detecting-classes-in-source-files#explicitly-excluding-classes"
     }

@@ -25,6 +25,9 @@ pub struct tailwind.ThemeValue {
 pub struct tailwind.Theme {
     pub values: Map<str, tailwind.ThemeValue>
     pub keyframes: Vec<tailwind.Node>
+    /// The prefix of its classes and variables: `tw` of `@theme prefix(tw)`, whose classes are
+    /// `tw:flex` and variables `--tw-color-red-500`.
+    pub prefix: Option<str> = .None
 }
 
 /// An empty theme.
@@ -120,8 +123,27 @@ priv fn resolve_key(t: tailwind.Theme, value: Option<str>, namespaces: Vec<str>)
 
 priv fn var_of(t: tailwind.Theme, key: str) -> Option<str> {
     let .Some(v) = t.values.get_view(key) else { return .None }
-    if v.options.reference { return .Some("var(${tailwind.escape(key)}, ${v.value})") }
-    .Some("var(${tailwind.escape(key)})")
+    let name = tailwind.escape(t.prefix_key(key))
+    if v.options.reference { return .Some("var(${name}, ${v.value})") }
+    .Some("var(${name})")
+}
+
+/// Theme variable `key` with the theme's prefix: `--tw-color-red-500` of `--color-red-500`.
+pub fn tailwind.Theme.prefix_key(t: tailwind.Theme, key: str) -> str {
+    let .Some(p) = t.prefix else { return key.clone() }
+    "--${p}-${key[2..key.len()]}"
+}
+
+/// Theme variable `key` as the stylesheet writes it: prefixed and escaped.
+pub fn tailwind.Theme.output_key(t: tailwind.Theme, key: str) -> str { tailwind.escape_key(t.prefix_key(key)) }
+
+/// The theme's own name for variable `key` as the stylesheet writes it: the prefix and escapes
+/// undone.
+pub fn tailwind.Theme.unprefix_key(t: tailwind.Theme, key: str) -> str {
+    let k = tailwind.unescape(key)
+    let .Some(p) = t.prefix else { return k }
+    if !k.starts_with("--${p}-") { return k }
+    "--${k[3 + p.len()..k.len()]}"
 }
 
 /// What a class's `value` under `namespaces` is: `var(--color-red-500)` for `red-500` under

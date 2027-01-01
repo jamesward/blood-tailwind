@@ -6,6 +6,11 @@
 //   polyfills): `@@ class` then its CSS, or `@! class` when it's none.
 // - fixtures/builds.txt: whole stylesheets built of several classes: `@@ name`, `@< classes`, then
 //   the CSS.
+// - fixtures/browsers.txt.gz: each class's CSS and each build, as Tailwind's CLI writes them for
+//   browsers, through Lightning CSS with Tailwind's settings (`@tailwindcss/node`'s `optimize`).
+//   Lightning CSS 1.33.0, the version Tailwind 4.3.5 uses, is found with NODE_PATH:
+//   `npm install --prefix /tmp/lcss lightningcss@1.33.0`, then
+//   `NODE_PATH=/tmp/lcss/node_modules node tools/golden.cjs TAILWIND_DIR`.
 const fs = require('fs'), path = require('path'), zlib = require('zlib')
 const tw = process.argv[2]
 const lib = require(path.join(tw, 'dist/lib.js'))
@@ -103,6 +108,9 @@ function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) 
     ['@reference', 'flex', '@reference "tailwindcss"; .a { @apply p-4 text-red-500; }'],
     ['CSS functions in a stylesheet', 'flex', '+.a { color: --theme(--color-red-500); padding: --spacing(4); margin: theme(--spacing); background: --alpha(var(--color-blue-500) / 50%); } @media (width >= --theme(--breakpoint-md)) { .b { color: red; } }'],
     ['no Tailwind at all', 'flex', '.a { color: red; } .b { .c & { color: blue; } }'],
+    ['prefix: utilities, variants and the theme', 'tw:flex tw:hover:bg-red-500 tw:md:p-4 tw:group-hover:underline tw:peer-focus/x:flex tw:shadow-lg tw:animate-spin flex tw:bg-brand', '@import "tailwindcss/theme.css" layer(theme) prefix(tw); @import "tailwindcss/utilities.css" layer(utilities); @theme { --color-brand: #123456; }'],
+    ['prefix: @apply and CSS functions', 'tw:p-2', '@import "tailwindcss/theme.css" layer(theme) prefix(tw); @import "tailwindcss/utilities.css" layer(utilities); .a { @apply tw:p-4 tw:hover:text-red-500; color: --theme(--color-blue-500); }'],
+    ['prefix: @theme prefix() and static', 'tw:text-red-500', '@theme static prefix(tw) { --color-red-500: red; --color-blue-500: blue; } @tailwind utilities;'],
     ['layers and user CSS', 'flex', '+@layer components { .card { padding: 1rem; } } @layer base { h1 { font-size: 2rem; } }'],
   ]
   let b = ''
@@ -120,5 +128,26 @@ function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) 
     if (!out.endsWith('\n')) b += '\n'
   }
   fs.writeFileSync('fixtures/builds.txt', b)
+
+  const { Features, transform } = require('lightningcss')
+  const optimizeOnce = (code) => transform({
+    filename: 'input.css', code: Buffer.from(code), minify: false, drafts: { customMedia: true },
+    nonStandard: { deepSelectorCombinator: true }, include: Features.Nesting | Features.MediaQueries,
+    exclude: Features.LogicalProperties | Features.DirSelector | Features.LightDark,
+    targets: { safari: (16 << 16) | (4 << 8), ios_saf: (16 << 16) | (4 << 8), firefox: 128 << 16, chrome: 111 << 16 },
+    errorRecovery: true,
+  }).code.toString()
+  const optimize = (code) => optimizeOnce(optimizeOnce(code)).replaceAll('@media not (', '@media not all and (')
+  let w = ''
+  for (let i = 0; i < classes.length; i++) if (css[i] !== null) w += `@@ ${classes[i]}\n${optimize(css[i])}`
+  for (const entry of b.split(/^(?=@@ )/m)) {
+    const lines = entry.split('\n')
+    if (!lines[0].startsWith('@@ ')) continue
+    let head = 0
+    while (head < lines.length && /^@[@=<] /.test(lines[head])) head++
+    const built = lines.slice(head).join('\n')
+    w += `@@ build: ${lines[0].slice(3)}\n${optimize(built)}`
+  }
+  fs.writeFileSync('fixtures/browsers.txt.gz', zlib.gzipSync(w, { level: 9 }))
   console.log(classes.length, 'classes,', builds.length, 'builds')
 })()

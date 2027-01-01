@@ -77,10 +77,22 @@ pub struct app.Button {}
 A stylesheet that doesn't read (an `@apply` of a class it doesn't have, say) fails each derive
 with Tailwind's error.
 
+## For browsers
+
+`css()` is the CSS as Tailwind's CLI (and its Vite and PostCSS plugins) writes it, for the browsers
+Tailwind 4 supports (Safari 16.4, Chrome 111, Firefox 128): Tailwind's compiler makes it, and
+Lightning CSS then flattens nested rules, writes range queries (`width >= 48rem`) as `min-width`
+and `max-width`, adds the `-webkit-` prefixes those browsers need (`mask-*`,
+`background-clip: text`, …), and gives the selectors some browsers don't know rules of their own.
+The port does those, checked against Lightning CSS's own output (`browsers_tests.blood`).
+Lightning CSS also rewrites values (colors as hex, `0.25rem` as `.25rem`) and merges rules, which
+don't change what a browser does; the port doesn't.
+
 ## At run time
 
-`tailwind.Compiler.new(css)` reads a stylesheet and `.build(classes)` gives its CSS, by the same
-code: `tailwind.DEFAULT.build(["p-4", "hover:flex"])`.
+`tailwind.Compiler.new(css)` reads a stylesheet, and `.build_for_browsers(classes)` gives its CSS
+by the same code: `tailwind.DEFAULT.build_for_browsers(["p-4", "hover:flex"])`. `.build(classes)`
+is the compiler's CSS alone, before Lightning CSS, byte for byte what Tailwind's compiler writes.
 
 ## What's supported
 
@@ -88,8 +100,9 @@ All of Tailwind 4.3.5's utilities and variants; in a stylesheet, `@import` of Ta
 stylesheets (with `layer(…)`, `theme(…)`, `important`, `reference`), `@reference`, `@theme` (with
 its options and `@keyframes`), `@utility`, `@custom-variant`, `@variant`, `@apply`,
 `@source inline(…)` and `@source not inline(…)`, and the CSS functions `--theme()`, `--spacing()`,
-`--alpha()` and `theme()`. Not supported: importing other files (a compiled program reads no
-files), `@plugin` and `@config` (JavaScript), and a theme `prefix(…)`.
+`--alpha()` and `theme()`, and a theme `prefix(…)` (`@import "tailwindcss" prefix(tw)`, whose
+classes are `tw:flex`). Not supported: importing other files (a compiled program reads no files),
+and `@plugin` and `@config` (JavaScript).
 
 ## Testing
 
@@ -99,7 +112,9 @@ blood test
 
 `golden_tests.blood` checks the port against Tailwind's own output, byte for byte: about 37,000
 classes alone (every class Tailwind lists, probes of each utility's values, each variant) and
-whole stylesheets. `tools/golden.cjs` writes them to `fixtures/` with Node and Tailwind's package.
+whole stylesheets. `browsers_tests.blood` checks `build_for_browsers` against the same CSS through
+Lightning CSS. `tools/golden.cjs` writes them to `fixtures/` with Node, Tailwind's package and
+Lightning CSS.
 
 ## License
 

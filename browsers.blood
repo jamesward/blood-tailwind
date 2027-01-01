@@ -1,0 +1,345 @@
+/// CSS for the browsers Tailwind 4 supports (Safari 16.4, Chrome 111, Firefox 128): what Tailwind's
+/// CLI and build plugins have Lightning CSS do to the compiler's CSS (`@tailwindcss/node`'s
+/// `optimize`), as far as browsers need it. Nested rules are written out flat, media and container
+/// range queries (`width >= 40rem`) as `min-width` and `max-width`, and the properties those
+/// browsers need a `-webkit-` prefix for get one. Lightning CSS also rewrites values (colors as
+/// hex, `0.25rem` as `.25rem`), reorders and merges rules; those don't change what a browser does,
+/// and aren't done here.
+namespace tailwind
+
+/// `nodes` for the browsers Tailwind supports.
+pub fn tailwind.for_browsers(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> { br_lower(nodes, .None) }
+
+/// `nodes` flattened under style rule selector `parent` (`.None` at the top), their at-rules'
+/// queries lowered and their declarations prefixed.
+priv fn br_lower(nodes: Vec<tailwind.Node>, parent: Option<str>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    // a run of declarations, which goes in a rule of `parent`
+    let decls: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { .. } => br_push_decl(mut decls, n),
+            .Comment { .. } => { if parent.is_some() { decls.push(n.clone()) } else { out.push(n.clone()) } },
+            .Rule { selector, nodes: kids } => {
+                br_flush(mut out, mut decls, parent)
+                let resolved = match parent { .Some(p) => br_nest(p, selector), .None => selector.clone() }
+                for k in br_lower(kids, .Some(resolved)) { out.push(k.clone()) }
+            },
+            .AtRule { name, params, nodes: kids } => {
+                br_flush(mut out, mut decls, parent)
+                // what these hold is theirs, not rules'
+                if name == "@keyframes" || name == "@property" || name == "@font-face" || name == "@page" || name == "@counter-style" {
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: br_plain(kids) })
+                    continue
+                }
+                let p = if name == "@media" { br_media_not(br_query(params, true)) } else if name == "@container" { br_container(params) } else { params.clone() }
+                if kids.is_empty() && parent.is_none() { out.push(tailwind.Node.AtRule { name: name.clone(), params: p, nodes: [] }); continue }
+                let inner = br_lower(kids, parent)
+                if !inner.is_empty() || kids.is_empty() { out.push(tailwind.Node.AtRule { name: name.clone(), params: p, nodes: inner }) }
+            },
+            .AtRoot { nodes: kids } => { for k in br_lower(kids, .None) { out.push(k.clone()) } },
+            .Context { nodes: kids, .. } => { for k in br_lower(kids, parent) { out.push(k.clone()) } },
+        }
+    }
+    br_flush(mut out, mut decls, parent)
+    out
+}
+
+/// The declarations of an at-rule like `@keyframes`, prefixed; its rules (`50% { … }`) as they are.
+priv fn br_plain(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { .. } => br_push_decl(mut out, n),
+            .Rule { selector, nodes: kids } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: br_plain(kids) }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+priv fn br_flush(mut out: Vec<tailwind.Node>, mut decls: Vec<tailwind.Node>, parent: Option<str>) {
+    if decls.is_empty() { return }
+    match parent {
+        .Some(p) => { let sels = br_split(p); for sel in sels { out.push(tailwind.Node.Rule { selector: sel.clone(), nodes: decls.clone() }) } },
+        // declarations outside any rule stay where they are
+        .None => { for d in decls { out.push(d.clone()) } },
+    }
+    decls.clear()
+}
+
+/// Selector list `selector` as the rules it needs: a browser drops a whole list for one selector it
+/// doesn't know, so the selectors some browsers don't (a vendor's pseudo-elements and
+/// `::file-selector-button`) each get a rule of their own, after the others.
+priv fn br_split(selector: str) -> Vec<str> {
+    let parts = tailwind.segment(selector, ',')
+    if parts.len() < 2 { return [selector.clone()] }
+    let common: Vec<str> = []
+    let alone: Vec<str> = []
+    for p in parts {
+        let t = p.trim()
+        if t.contains("::-webkit-") || t.contains("::-moz-") || t.contains(":-moz-") || t.contains(":-webkit-") || t.contains("::file-selector-button") { alone.push(t) } else { common.push(t) }
+    }
+    if alone.is_empty() || (common.is_empty() && alone.len() == 1) { return [selector.clone()] }
+    let out: Vec<str> = []
+    if !common.is_empty() { out.push(std.text.join(common, ", ")) }
+    for a in alone { out.push(a.clone()) }
+    out
+}
+
+/// Selector `child` within `parent`: each `&` is the parent (`:is(…)` of a list), and a selector
+/// without one is a descendant of it.
+priv fn br_nest(parent: str, child: str) -> str {
+    let p = if tailwind.segment(parent, ',').len() > 1 { ":is(${parent})" } else { parent.clone() }
+    let parts: Vec<str> = []
+    for c in tailwind.segment(child, ',') {
+        let t = c.trim()
+        if t.contains("&") { parts.push(br_replace_amp(t, p)) } else { parts.push("${p} ${t}") }
+    }
+    std.text.join(parts, ", ")
+}
+
+/// `s` with each `&` outside strings and escapes replaced by `by`.
+priv fn br_replace_amp(s: str, by: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < s.len() { out.push(s[i..i + 2]); i += 2; continue }
+        if c == '"' || c == '\'' {
+            let j = i + 1
+            while j < s.len() && s.byte(j) != c { if s.byte(j) == '\\' { j += 1 }; j += 1 }
+            let end = std.num.min(j + 1, s.len())
+            out.push(s[i..end])
+            i = end
+            continue
+        }
+        if c == '&' { out.push(by); i += 1; continue }
+        let next = i + 1
+        while next < s.len() && !s.is_char_boundary(next) { next += 1 }
+        out.push(s[i..next])
+        i = next
+    }
+    out
+}
+
+// ---- prefixes ----
+
+/// `d` added to `decls`, after the prefixed declarations the browsers need for it (those
+/// `decls` doesn't end with already).
+priv fn br_push_decl(mut decls: Vec<tailwind.Node>, d: tailwind.Node) {
+    let .Decl { property, value, important } = d else { return }
+    let extra = br_prefixed(property, value)
+    for (p, v) in extra {
+        let have = for x in decls { if x is .Decl { property: xp, .. } && xp == p { break true } } else { false }
+        if !have { decls.push(tailwind.Node.Decl { property: p.clone(), value: v.clone(), important }) }
+    }
+    decls.push(d.clone())
+}
+
+/// The prefixed declarations property `property` with `value` needs, in order, as Lightning CSS
+/// decides for these browsers. A value it can't read (one with `var(…)`) gets every prefix the
+/// property has, since it might need one; one it can read, those the browsers need.
+priv fn br_prefixed(property: str, value: str) -> Vec<(str, str)> {
+    let unread = value.contains("var(")
+    match property {
+        "mask-image" | "mask-size" | "mask-position" | "mask-clip" | "mask-repeat" | "mask-origin" | "user-select" | "backdrop-filter" | "hyphens" | "box-decoration-break" => [("-webkit-${property}", value.clone())],
+        "mask-composite" => if unread { [] } else { [("-webkit-mask-composite", br_map_each(value, br_composite))] },
+        "mask-mode" => if unread { [] } else { [("-webkit-mask-source-type", br_map_each(value, br_source_type))] },
+        "text-decoration-color" => if !unread && tailwind.is_color(value) { [] } else { [("-webkit-text-decoration-color", value.clone())] },
+        "background-clip" => if !unread && br_has_word(value, "text") { [("-webkit-background-clip", value.clone())] } else { [] },
+        _ => [],
+    }
+}
+
+/// `value`'s comma-separated parts, each mapped by `f`.
+priv fn br_map_each(value: str, f: str -> str) -> str {
+    std.text.join([f(p.trim()) for p in tailwind.segment(value, ',')], ", ")
+}
+
+/// `mask-composite`'s values as WebKit's `-webkit-mask-composite` names them.
+priv fn br_composite(v: str) -> str {
+    match v { "add" => "source-over", "subtract" => "source-out", "intersect" => "source-in", "exclude" => "xor", other => other.clone() }
+}
+
+/// `mask-mode`'s values as `-webkit-mask-source-type` names them.
+priv fn br_source_type(v: str) -> str {
+    match v { "match-source" => "auto", other => other.clone() }
+}
+
+priv fn br_has_word(value: str, word: str) -> bool {
+    for part in tailwind.segment(value, ',') { if part.trim() == word { return true } }
+    false
+}
+
+// ---- range queries ----
+
+/// A simple media feature, maybe negated: `(min-width: 40rem)`, `not (min-width: 40rem)`.
+priv struct BrCond {
+    text: str
+    negated: bool
+}
+
+/// A media query list with `not (…)` as `not all and (…)`, which browsers of Media Queries level 3
+/// read too (Tailwind's CLI does this after Lightning CSS).
+priv fn br_media_not(params: str) -> str {
+    std.text.join([if q.trim().starts_with("not (") { "not all and ${q.trim()[4..q.trim().len()]}" } else { q.trim() } for q in tailwind.segment(params, ',')], ", ")
+}
+
+/// `@container`'s params, their range queries lowered: a name, then a condition.
+priv fn br_container(params: str) -> str {
+    let t = params.trim()
+    // the name, when the params start with one
+    let first_end = for i in 0..t.len() { if t.byte(i) == ' ' || t.byte(i) == '(' { break i } } else { t.len() }
+    let head = t[0..first_end].clone()
+    if head.is_empty() || head == "not" || head == "style" || t.byte(0) == '(' { return br_query(t, false) }
+    let rest = t[first_end..t.len()].trim()
+    if rest.is_empty() { return t.clone() }
+    "${head} ${br_query(rest, false)}"
+}
+
+/// A media (`media` true) or container query list with its range features lowered.
+priv fn br_query(params: str, media: bool) -> str {
+    if !params.contains("<") && !params.contains(">") && !params.contains("=") { return params.clone() }
+    std.text.join([br_one_query(q.trim(), media) for q in tailwind.segment(params, ',')], ", ")
+}
+
+priv fn br_one_query(q: str, media: bool) -> str {
+    // its words and `(…)` groups, at the top
+    let parts = br_parts(q)
+    let leading_not = !parts.is_empty() && parts[0] == "not"
+    let body = if leading_not { parts.slice(1, parts.len()) } else { parts.clone() }
+    // one range group alone: it may lower to a negated feature, which `not` then undoes
+    if body.len() == 1 && body[0].starts_with("(") {
+        let .Some(conds) = br_range(body[0]) else { return q.clone() }
+        if conds.len() == 1 {
+            let c = conds[0]
+            let negated = c.negated != leading_not
+            if !negated { return c.text.clone() }
+            return if media { "not all and ${c.text}" } else { "not ${c.text}" }
+        }
+        let joined = br_and(conds)
+        return if leading_not { "not (${joined})" } else { joined }
+    }
+    let out: Vec<str> = []
+    for p in parts {
+        if !p.starts_with("(") { out.push(p.clone()); continue }
+        match br_range(p) {
+            .None => out.push(p.clone()),
+            .Some(conds) => out.push(if conds.len() == 1 { br_wrapped(conds[0]) } else { br_and(conds) }),
+        }
+    }
+    std.text.join(out, " ")
+}
+
+/// Conditions joined by `and`, negated ones as `(not (…))`.
+priv fn br_and(conds: Vec<BrCond>) -> str { std.text.join([br_wrapped(c) for c in conds], " and ") }
+
+priv fn br_wrapped(c: BrCond) -> str { if c.negated { "(not ${c.text})" } else { c.text.clone() } }
+
+/// `q` split into its words and top-level `(…)` groups.
+priv fn br_parts(q: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < q.len() {
+        let c = q.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' { i += 1; continue }
+        if c == '(' {
+            let depth: u64 = 0
+            let j = i
+            while j < q.len() {
+                if q.byte(j) == '(' { depth += 1 } else if q.byte(j) == ')' { depth -= 1; if depth == 0 { break } }
+                j += 1
+            }
+            let end = std.num.min(j + 1, q.len())
+            out.push(q[i..end].clone())
+            i = end
+            continue
+        }
+        let j = i
+        while j < q.len() && q.byte(j) != ' ' && q.byte(j) != '(' && q.byte(j) != '\t' && q.byte(j) != '\n' { j += 1 }
+        out.push(q[i..j].clone())
+        i = j
+    }
+    out
+}
+
+/// A range group, `(width >= 40rem)` or `(40rem <= width < 60rem)`, as simple features; `.None`
+/// when `group` isn't one.
+priv fn br_range(group: str) -> Option<Vec<BrCond>> {
+    let inner = group[1..group.len() - 1].trim()
+    // `(not (…))` and `((…) and (…))` hold groups of their own
+    if inner.starts_with("(") || inner.starts_with("not ") { return .None }
+    let tokens: Vec<str> = []
+    let ops: Vec<str> = []
+    let cur = ""
+    let i: u64 = 0
+    let depth: u64 = 0
+    while i < inner.len() {
+        let c = inner.byte(i)
+        if c == '(' { depth += 1 } else if c == ')' && depth > 0 { depth -= 1 }
+        if depth == 0 && (c == '<' || c == '>' || c == '=') {
+            let op = if i + 1 < inner.len() && inner.byte(i + 1) == '=' && c != '=' { inner[i..i + 2].clone() } else { inner[i..i + 1].clone() }
+            tokens.push(cur.trim())
+            ops.push(op.clone())
+            cur = ""
+            i += op.len()
+            continue
+        }
+        let next = i + 1
+        while next < inner.len() && !inner.is_char_boundary(next) { next += 1 }
+        cur.push(inner[i..next])
+        i = next
+    }
+    tokens.push(cur.trim())
+    if ops.is_empty() { return .None }
+    if ops.len() == 1 {
+        let a = tokens[0].clone()
+        let b = tokens[1].clone()
+        if br_is_feature(a) && br_is_value(b) { return .Some([br_cond(a, ops[0], b)]) }
+        if br_is_feature(b) && br_is_value(a) { return .Some([br_cond(b, br_flip(ops[0]), a)]) }
+        return .None
+    }
+    if ops.len() == 2 && br_is_feature(tokens[1]) && br_is_value(tokens[0]) && br_is_value(tokens[2]) {
+        return .Some([br_cond(tokens[1], br_flip(ops[0]), tokens[0]), br_cond(tokens[1], ops[1], tokens[2])])
+    }
+    .None
+}
+
+priv fn br_is_feature(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { let c = s.byte(i); if !((c >= 'a' && c <= 'z') || c == '-') { return false } }
+    true
+}
+
+/// `op` with its sides swapped: `a < b` is `b > a`.
+priv fn br_flip(op: str) -> str {
+    match op { "<" => ">", ">" => "<", "<=" => ">=", ">=" => "<=", other => other.clone() }
+}
+
+/// Whether `value` is one a range feature can compare, as Lightning CSS reads it: a number, a
+/// dimension, a ratio, a function or a word; not `.a` or `display:grid`.
+priv fn br_is_value(value: str) -> bool {
+    if value.is_empty() || value.contains(":") || value.contains(";") || value.contains("{") { return false }
+    let c = value.byte(0)
+    (c >= '0' && c <= '9') || c == '-' || c == '+' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c == '.' && value.len() > 1 && value.byte(1) >= '0' && value.byte(1) <= '9')
+}
+
+/// `name op value` as a `min-`/`max-` feature, maybe negated.
+priv fn br_cond(name: str, op: str, value: str) -> BrCond {
+    let v = br_ratio(value)
+    match op {
+        ">=" => BrCond { text: "(min-${name}: ${v})", negated: false },
+        "<=" => BrCond { text: "(max-${name}: ${v})", negated: false },
+        ">" => BrCond { text: "(max-${name}: ${v})", negated: true },
+        "<" => BrCond { text: "(min-${name}: ${v})", negated: true },
+        _ => BrCond { text: "(${name}: ${v})", negated: false },
+    }
+}
+
+/// A ratio spaced around its `/`, as Lightning CSS writes it: `16/9` is `16 / 9`.
+priv fn br_ratio(value: str) -> str {
+    let parts = tailwind.segment(value, '/')
+    if parts.len() != 2 || value.contains("(") { return value.clone() }
+    "${parts[0].trim()} / ${parts[1].trim()}"
+}

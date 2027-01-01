@@ -1,0 +1,126 @@
+namespace tailwind
+
+// The golden tests of `for_browsers`: Tailwind's CLI output (the compiler's, through Lightning
+// CSS: `fixtures/browsers.txt.gz`, written by `tools/golden.cjs`) against the port's. Lightning
+// CSS also rewrites values, reorders and merges rules, so what's compared is which properties are
+// set where: each declaration's at-rules, selector and property, as a set.
+//
+// `TW_ONLY` and `TW_SHOW` work as in `golden_tests.blood`.
+
+/// What Lightning CSS writes in other words, as one: selector lists, which it splits and merges
+/// (a declaration's selectors count one by one), the longhands it merges into shorthands when
+/// their values match, and `:is(…)` of one selector, which it unwraps.
+priv fn br_sig_property(p: str) -> str {
+    match p {
+        "margin-inline-start" | "margin-inline-end" => "margin-inline",
+        "margin-block-start" | "margin-block-end" => "margin-block",
+        "container-name" | "container-type" => "container",
+        other => other.clone(),
+    }
+}
+
+/// What `nodes` set where: `at-rules | selector | property` for each declaration, sorted, once each.
+priv fn br_signature(nodes: Vec<tailwind.Node>) -> Vec<str> {
+    let out: Vec<str> = []
+    br_sig_walk(nodes, "", "", mut out)
+    out.sort()
+    let unique: Vec<str> = []
+    for s in out { if unique.is_empty() || unique[unique.len() - 1] != s { unique.push(s.clone()) } }
+    unique
+}
+
+priv fn br_sig_walk(nodes: Vec<tailwind.Node>, chain: str, selector: str, mut out: Vec<str>) {
+    for n in nodes {
+        match n {
+            .Decl { property, .. } => { for one in tailwind.segment(selector, ',') { out.push("${chain}|${one}|${br_sig_property(property)}") } },
+            .Rule { selector: s, nodes: c } => br_sig_walk(c, chain, br_sig_selector(s), mut out),
+            .AtRule { name, params, nodes: c } => br_sig_walk(c, "${chain}${name}${br_sig_params(params)};", selector, mut out),
+            .Context { nodes: c, .. } => br_sig_walk(c, chain, selector, mut out),
+            .AtRoot { nodes: c } => br_sig_walk(c, chain, selector, mut out),
+            .Comment { .. } => {},
+        }
+    }
+}
+
+/// Params without whitespace and parentheses, which Lightning CSS writes its own way.
+priv fn br_sig_params(p: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..p.len() {
+        let c = p.byte(i)
+        if c != ' ' && c != '\t' && c != '\n' && c != '(' && c != ')' { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}
+
+/// A selector without whitespace, the legacy pseudo-elements as Lightning CSS writes them.
+priv fn br_sig_selector(s: str) -> str {
+    let t = br_sig_params(s).replace(":is", "").replace("nth-childeven", "nth-child2n").replace("nth-child2n+1", "nth-childodd").replace("nth-last-childeven", "nth-last-child2n").replace("nth-last-child2n+1", "nth-last-childodd").replace("nth-of-typeeven", "nth-of-type2n").replace("nth-of-type2n+1", "nth-of-typeodd").replace("nth-last-of-typeeven", "nth-last-of-type2n").replace("nth-last-of-type2n+1", "nth-last-of-typeodd")
+    t.replace("::before", ":before").replace("::after", ":after").replace("::first-line", ":first-line").replace("::first-letter", ":first-letter")
+}
+
+/// `nodes`' signature as text: a line each.
+priv fn br_sig_text(nodes: Vec<tailwind.Node>) -> str { "${std.text.join(br_signature(nodes), "\n")}\n" }
+
+test "browsers: each class's CSS sets what Tailwind's CLI does, where it does" {
+    provide { std.sys.Host } {
+        let (only, show) = settings()
+        let gz = std.sys.Fs.read("fixtures/browsers.txt.gz")?
+        let text = std.text.from_utf8(std.compress.gzip.decompress(gz, 256000000)?)?
+        let c = tailwind.DEFAULT
+        let mismatches: Vec<(str, str, str)> = []
+        let checked: u64 = 0
+        for g in entries(text) {
+            if g.name.starts_with("build: ") || !selected(g.name, only) { continue }
+            let want_nodes = tailwind.parse_css(g.css.clone() ?? "") catch { tailwind.BadCss { .. } => [] }
+            let got_nodes = tailwind.for_browsers(c.class_nodes(g.name) ?? [])
+            // Tailwind's CSS of some probes isn't CSS (`:nth-child(600px)`), which Lightning CSS
+            // drops: there's nothing to compare
+            if br_signature(want_nodes).is_empty() { continue }
+            // nor is `:is(600px)`, which it drops from the selector
+            if g.name.contains("-[600px]:") && !g.name.starts_with("nth") && !g.name.starts_with("min") && !g.name.starts_with("max") && !g.name.starts_with("@") { continue }
+            checked += 1
+            let want = br_sig_text(want_nodes)
+            let got = br_sig_text(got_nodes)
+            if want != got { mismatches.push((g.name.clone(), want, got)) }
+        }
+        report("browser classes", mismatches, checked, show)
+        assert mismatches.is_empty()
+    }
+}
+
+test "browsers: stylesheets set what Tailwind's CLI does, where it does" {
+    provide { std.sys.Host } {
+        let (_, show) = settings()
+        let builds = entries(std.sys.Fs.read_text("fixtures/builds.txt")?)
+        let gz = std.sys.Fs.read("fixtures/browsers.txt.gz")?
+        let text = std.text.from_utf8(std.compress.gzip.decompress(gz, 256000000)?)?
+        let wanted: Map<str, str> = Map.new()
+        for g in entries(text) { if g.name.starts_with("build: ") { wanted.insert(g.name[7..g.name.len()].clone(), g.css.clone() ?? "") } }
+        let mismatches: Vec<(str, str, str)> = []
+        let checked: u64 = 0
+        for g in builds {
+            let .Some(css) = wanted.lookup(g.name) else { continue }
+            checked += 1
+            let compiler = match g.input { .None => tailwind.DEFAULT, .Some(input) => tailwind.compiler(input) }
+            let got_css = compiler.build_for_browsers(tailwind.split_classes(g.classes))
+            let got_nodes = tailwind.parse_css(got_css) catch { tailwind.BadCss { .. } => [] }
+            let want_nodes = tailwind.parse_css(css) catch { tailwind.BadCss { .. } => [] }
+            let want = br_sig_text(want_nodes)
+            let got = br_sig_text(got_nodes)
+            if want != got { mismatches.push((g.name.clone(), want, got)) }
+        }
+        report("browser builds", mismatches, checked, show)
+        assert mismatches.is_empty()
+    }
+}
+
+test "browsers: nesting flat, range queries lowered, prefixes added" {
+    let css = tailwind.to_css(tailwind.for_browsers(tailwind.parse_css("""
+        .a { color: red; &:hover { color: blue } @supports (display: grid) { display: grid } .b & { x: y } }
+        @media (width >= 40rem) { .c { mask-image: none; mask-composite: intersect; } }
+        @media (width < 40rem) { .d { background-clip: text } }
+        @media (40rem <= width < 60rem) { .e { text-decoration-color: var(--c) } }
+        @container main (width > 20rem) { .f { x: y } }
+        """)?))
+    assert css == ".a {\n  color: red;\n}\n.a:hover {\n  color: blue;\n}\n@supports (display: grid) {\n  .a {\n    display: grid;\n  }\n}\n.b .a {\n  x: y;\n}\n@media (min-width: 40rem) {\n  .c {\n    -webkit-mask-image: none;\n    mask-image: none;\n    -webkit-mask-composite: source-in;\n    mask-composite: intersect;\n  }\n}\n@media not all and (min-width: 40rem) {\n  .d {\n    -webkit-background-clip: text;\n    background-clip: text;\n  }\n}\n@media (min-width: 40rem) and (not (min-width: 60rem)) {\n  .e {\n    -webkit-text-decoration-color: var(--c);\n    text-decoration-color: var(--c);\n  }\n}\n@container main not (max-width: 20rem) {\n  .f {\n    x: y;\n  }\n}\n"
+}

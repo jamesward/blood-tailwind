@@ -67,6 +67,11 @@ priv fn is_valid_named(s: str) -> bool {
 pub fn tailwind.parse_candidate(input: str, ds: tailwind.DesignSystem) -> Vec<tailwind.Candidate> {
     let out: Vec<tailwind.Candidate> = []
     let raw_variants = tailwind.segment(input, ':')
+    // a prefix is a variant every class starts with
+    if ds.theme.prefix is .Some(p) {
+        if raw_variants.len() == 1 || raw_variants[0] != p { return out }
+        raw_variants = raw_variants.slice(1, raw_variants.len())
+    }
     let base = raw_variants[raw_variants.len() - 1].clone()
     let variants: Vec<tailwind.Variant> = []
     let i = raw_variants.len() - 1

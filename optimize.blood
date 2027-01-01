@@ -95,7 +95,7 @@ priv fn keyframe_names(value: str) -> Vec<str> {
 priv fn is_used(p: str, theme: tailwind.Theme, usage: tailwind.Usage, mut seen: Vec<str>) -> bool {
     if seen.contains(p) { return true }
     seen.push(p.clone())
-    if usage.used.contains(p) || theme.is_static(tailwind.unescape(p)) { return true }
+    if usage.used.contains(p) || theme.is_static(theme.unprefix_key(p)) { return true }
     let .Some(dependents) = usage.deps.lookup(p) else { return false }
     for d in dependents { if is_used(d, theme, usage, mut seen) { return true } }
     false
@@ -122,7 +122,7 @@ pub fn tailwind.optimize(ast: Vec<tailwind.Node>, theme: tailwind.Theme, move us
     // the animations of the used `--animate-*` variables are used too
     for key in theme.values.keys_view() {
         if !key.starts_with("--animate-") { continue }
-        let p = tailwind.escape_key(key)
+        let p = theme.output_key(key)
         let seen: Vec<str> = []
         if !is_used(p, theme, usage, mut seen) { continue }
         let .Some(v) = theme.values.get_view(key) else { continue }

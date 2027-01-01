@@ -40,3 +40,10 @@ test "stylesheet: CSS escapes undone, hex ones too" {
     assert tailwind.unescape("a\\e9 b") == "aéb"
     assert tailwind.unescape("plain") == "plain"
 }
+
+test "stylesheet: what a theme prefix refuses" {
+    assert stylesheet_error("@theme prefix(TW) { --color-red: red; }") == "The prefix \"TW\" is invalid. Prefixes must be lowercase ASCII letters (a-z) only."
+    assert stylesheet_error("@theme prefix(tw-x) { }") == "The prefix \"tw-x\" is invalid. Prefixes must be lowercase ASCII letters (a-z) only."
+    assert stylesheet_error("@theme prefix(tw) { --color-red: red; } .a { @apply flex; }") == "Cannot apply unprefixed utility class `flex`. Did you mean `tw:flex`?"
+    assert stylesheet_error("@theme prefix(tw) { --color-red: red; } .a { @apply tw:nope; }") == "Cannot apply unknown utility class `tw:nope`"
+}

@@ -171,7 +171,7 @@ priv fn read_at_rules(nodes: Vec<tailwind.Node>, mut r: Read, top: bool, referen
                                 kids = add_theme_params(kids, options)
                                 continue
                             }
-                            if p.starts_with("prefix(") { fail tailwind.BadCss { reason: "A theme `prefix(…)` isn't supported yet" } }
+                            if p.starts_with("prefix(") { kids = add_theme_params(kids, p); continue }
                             if p == "important" { r.important = true; continue }
                             if p == "reference" { kids = [tailwind.Node.Context { source: tailwind.reference_source(), nodes: kids }]; continue }
                             unknown.push(p.clone())
@@ -186,8 +186,14 @@ priv fn read_at_rules(nodes: Vec<tailwind.Node>, mut r: Read, top: bool, referen
                     },
                     "@theme" => {
                         r.features = true
-                        let options = theme_options(params)?
+                        let options = theme_options(params)
                         if reference { options.reference = true }
+                        if theme_prefix(params) is .Some(p) {
+                            if p.is_empty() || !(for i in 0..p.len() { let c = p.byte(i); if c < 'a' || c > 'z' { break false } } else { true }) {
+                                fail tailwind.BadCss { reason: "The prefix \"${p}\" is invalid. Prefixes must be lowercase ASCII letters (a-z) only." }
+                            }
+                            r.theme.prefix = .Some(p)
+                        }
                         for child in children {
                             match child {
                                 .Decl { property, value, .. } => {
@@ -355,16 +361,24 @@ priv fn parse_import(params: str) -> Option<Import> {
     .Some(Import { uri: u, layer, media, supports })
 }
 
-priv fn theme_options(params: str) -> tailwind.ThemeOptions fails { tailwind.BadCss } {
+/// The `prefix(…)` of `@theme` params.
+priv fn theme_prefix(params: str) -> Option<str> {
+    for word in tailwind.segment(params, ' ') {
+        if word.starts_with("prefix(") && word.ends_with(")") { return .Some(word[7..word.len() - 1].clone()) }
+    }
+    .None
+}
+
+priv fn theme_options(params: str) -> tailwind.ThemeOptions {
     let o = tailwind.ThemeOptions {}
-    for word in params.split(" ") {
+    for word in tailwind.segment(params, ' ') {
         match word.trim() {
             "" => {},
             "inline" => o.inline = true,
             "reference" => o.reference = true,
             "default" => o.default = true,
             "static" => o.static_ = true,
-            other => { if other.starts_with("prefix(") && other.ends_with(")") { fail tailwind.BadCss { reason: "A theme `prefix(…)` isn't supported yet" } } },
+            _ => {},
         }
     }
     o
@@ -428,6 +442,21 @@ priv fn char_text(code: u32) -> str {
 /// The stylesheet with the CSS of `classes`: those the design system doesn't have make none.
 pub fn tailwind.Compiler.build(c: tailwind.Compiler, classes: Vec<str>) -> str {
     if c.plain is .Some(css) { return css.clone() }
+    tailwind.to_css(c.build_nodes(classes))
+}
+
+/// `build`, for the browsers Tailwind supports, as Tailwind's CLI writes it: nesting flat, range
+/// queries as `min-width`, the `-webkit-` prefixes they need (`tailwind.for_browsers`).
+pub fn tailwind.Compiler.build_for_browsers(c: tailwind.Compiler, classes: Vec<str>) -> str {
+    if c.plain is .Some(css) {
+        let parsed = tailwind.parse_css(css) catch { tailwind.BadCss { .. } => return css.clone() }
+        return tailwind.to_css(tailwind.for_browsers(parsed))
+    }
+    tailwind.to_css(tailwind.for_browsers(c.build_nodes(classes)))
+}
+
+/// The stylesheet `build` writes, as nodes.
+pub fn tailwind.Compiler.build_nodes(c: tailwind.Compiler, classes: Vec<str>) -> Vec<tailwind.Node> {
     let all = c.inline.clone()
     for k in classes { if !all.contains(k) && !c.ds.ignored.contains(k) { all.push(k.clone()) } }
     let (utilities, _) = tailwind.compile_candidates(all, c.ds)
@@ -438,7 +467,7 @@ pub fn tailwind.Compiler.build(c: tailwind.Compiler, classes: Vec<str>) -> str {
     let header = tailwind.Node.Comment { value: "! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com " }
     let doc: Vec<tailwind.Node> = [header]
     for n in lowered { doc.push(n.clone()) }
-    tailwind.to_css(doc)
+    doc
 }
 
 priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> {
@@ -455,7 +484,7 @@ priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: ta
                         let v = theme.values.values_view()[i]
                         if v.options.reference { continue }
                         let key = theme.values.keys_view()[i]
-                        decls.push(tailwind.Node.Decl { property: tailwind.escape_key(key), value: tailwind.substitute_functions(v.value, theme), important: false })
+                        decls.push(tailwind.Node.Decl { property: theme.output_key(key), value: tailwind.substitute_functions(v.value, theme), important: false })
                     }
                     decls.push(tailwind.theme_slot())
                     out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: decls })
@@ -497,10 +526,16 @@ pub fn tailwind.escape_key(key: str) -> str {
 /// Each class's CSS alone, or `.None` when it has none: Tailwind's `candidatesToCss`, without
 /// the theme or polyfills.
 pub fn tailwind.Compiler.class_css(c: tailwind.Compiler, class: str) -> Option<str> {
+    let .Some(nodes) = c.class_nodes(class) else { return .None }
+    .Some(tailwind.to_css(nodes))
+}
+
+/// `class_css` as nodes.
+pub fn tailwind.Compiler.class_nodes(c: tailwind.Compiler, class: str) -> Option<Vec<tailwind.Node>> {
     let (utilities, invalid) = tailwind.compile_candidates([class.clone()], c.ds)
     if !invalid.is_empty() { return .None }
     let usage = tailwind.Usage {}
     let nodes = tailwind.optimize(utilities, c.ds.theme, move usage, tailwind.Polyfills { at_property: false, color_mix: false })
     if nodes.is_empty() { return .None }
-    .Some(tailwind.to_css(nodes))
+    .Some(nodes)
 }

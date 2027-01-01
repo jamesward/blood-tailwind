@@ -19,7 +19,8 @@ pub struct tailwind.ClassesAttrs {
 pub trait tailwind.Classes {
     /// The classes, a space between each.
     fn class() -> str
-    /// The stylesheet for the classes: Tailwind's theme variables they use, and their utilities.
+    /// The stylesheet for the classes, for browsers: Tailwind's theme variables they use, and their
+    /// utilities, as Tailwind's CLI writes them (`tailwind.Compiler.build_for_browsers`).
     fn css() -> str
 }
 
@@ -82,7 +83,7 @@ pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compi
     let all = classes.clone()
     let seen: Vec<u64> = [s.target.id]
     for f in std.meta.Schema.fields(s) { held_classes(s, f.ty, mut all, mut seen, 0)? }
-    let css = compiler.build(all)
+    let css = compiler.build_for_browsers(all)
     let b = std.meta.builder(s)
     let cl = std.meta.str_lit(mut b, std.text.join(classes, " "))
     let cs = std.meta.str_lit(mut b, css)

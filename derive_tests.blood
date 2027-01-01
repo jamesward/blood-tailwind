@@ -9,4 +9,6 @@ test "classes: checked and compiled when the program is" {
     let css = tailwind.TestCard.css()
     assert css.contains("@media (hover: hover) {\n    .hover\\:bg-slate-900:hover {\n      background-color: var(--color-slate-900);")
     assert css.contains("--color-slate-950: oklch(12.9% 0.042 264.695);")
+    // for browsers: range queries as `min-width`
+    assert css.contains("@media (min-width: 48rem) {\n    .md\\:p-8 {")
 }

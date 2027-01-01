@@ -16,6 +16,12 @@ pub fn tailwind.why_not(class: str, ds: tailwind.DesignSystem) -> str {
 priv fn why_not_parts(class: str, ds: tailwind.DesignSystem) -> (str, Vec<str>) {
     let parts = tailwind.segment(class, ':')
     let prefix = ""
+    // the theme's prefix comes first
+    if ds.theme.prefix is .Some(p) {
+        if parts.len() == 1 || parts[0] != p { return ("its classes start with `${p}:`", ["${p}:${class}"]) }
+        parts = parts.slice(1, parts.len())
+        prefix = "${p}:"
+    }
     for i in 0..parts.len() - 1 {
         let v = parts[i]
         if v.is_empty() { return ("a variant is empty", []) }
@@ -97,9 +103,9 @@ priv fn why_not_parts(class: str, ds: tailwind.DesignSystem) -> (str, Vec<str>) 
 priv fn suggest_compiling(tries: Vec<str>, ds: tailwind.DesignSystem, prefix: str, bang_end: bool, bang_start: bool) -> Vec<str> {
     let near: Vec<str> = []
     for c in tries {
-        let (nodes, _) = tailwind.compile_candidates([c.clone()], ds)
-        if nodes.is_empty() { continue }
         let w = suggest_wrap(prefix, c, bang_end, bang_start)
+        let (nodes, _) = tailwind.compile_candidates([w.clone()], ds)
+        if nodes.is_empty() { continue }
         if !near.contains(w) { near.push(w) }
         if near.len() == 3 { break }
     }

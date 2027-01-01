@@ -51,8 +51,8 @@ pub enum tailwind.VariantFn {
 pub fn tailwind.apply_variant_fn(f: tailwind.VariantFn, node: tailwind.Node, v: tailwind.Variant, ds: tailwind.DesignSystem) -> Option<tailwind.Node> {
     match f {
         .Not => vr_not(node, v),
-        .Group => vr_group_or_peer(node, v, "group"),
-        .Peer => vr_group_or_peer(node, v, "peer"),
+        .Group => vr_group_or_peer(node, v, "group", ds.theme.prefix),
+        .Peer => vr_group_or_peer(node, v, "peer", ds.theme.prefix),
         .In => {
             if vr_modifier(v).is_some() { return .None }
             vr_edit_all(node, .In)
@@ -183,12 +183,13 @@ priv fn vr_is_list(selector: str) -> str {
 
 /// `group-*` and `peer-*`: `&` of the variant's selector is the `.group` (`.peer`), named by the
 /// modifier.
-priv fn vr_group_or_peer(node: tailwind.Node, v: tailwind.Variant, name: str) -> Option<tailwind.Node> {
+priv fn vr_group_or_peer(node: tailwind.Node, v: tailwind.Variant, name: str, ds_prefix: Option<str>) -> Option<tailwind.Node> {
     let .Compound { variant, modifier, .. } = v else { return .None }
     if variant.get() is .Arbitrary { relative: true, .. } { return .None }
+    let prefix = match ds_prefix { .Some(p) => "${p}\\:", .None => "" }
     let selector = match modifier {
-        .Some(m) => ":where(.${name}\\/${modifier_value(m)})",
-        .None => ":where(.${name})",
+        .Some(m) => ":where(.${prefix}${name}\\/${modifier_value(m)})",
+        .None => ":where(.${prefix}${name})",
     }
     let e: VrEdit = if name == "group" { .Group { selector } } else { .Peer { selector } }
     vr_edit_all(node, e)
