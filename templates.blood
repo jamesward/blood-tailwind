@@ -1,0 +1,137 @@
+/// Tailwind classes in HTML templates (the `whatwg` package's), checked when the program is
+/// compiled:
+///
+///     @derive(tailwind.StyledTemplate)
+///     @tailwind.StyledTemplate(src: """
+///         <div class="rounded-lg bg-white p-4 hover:shadow-md"><h2 class="font-bold">{{title}}</h2></div>
+///         """)
+///     pub struct Card { title: str }
+///
+/// The template is a `whatwg.Template` (`whatwg.render(card)`), checked as `whatwg.Template`
+/// checks it. The classes its `class` attributes write out are checked against Tailwind's theme,
+/// and `Card.css()` (`tailwind.Classes`) is the stylesheet for them and for the classes of the
+/// templates it holds.
+namespace tailwind
+
+/// What `@tailwind.StyledTemplate(...)`, `@tailwind.StyledInline(...)`, `@tailwind.StyledItem(...)`
+/// and `@tailwind.StyledDocument(...)` carry: `whatwg.TemplateAttrs`, and how the CSS is written.
+pub struct tailwind.TemplateAttrs {
+    /// The template.
+    pub src: str = ""
+    /// Whether HTML elements may carry a `style` attribute written out in the template.
+    pub inline_styles: bool = false
+    /// Whether `css()` is minified (`tailwind.to_css_min`).
+    pub minify: bool = false
+}
+
+/// A `whatwg.Template` (flow content) whose classes are Tailwind's.
+@deriver(tailwind.derive_template, attrs: tailwind.TemplateAttrs, uses: [tailwind.DEFAULT, whatwg.Template, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Template for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+pub trait tailwind.StyledTemplate {}
+
+/// A `whatwg.Inline` (phrasing content, and a `whatwg.Template` too) whose classes are Tailwind's.
+@deriver(tailwind.derive_template, attrs: tailwind.TemplateAttrs, uses: [tailwind.DEFAULT, whatwg.Inline, whatwg.Template, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Inline for {T}", "impl whatwg.Template for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+pub trait tailwind.StyledInline {}
+
+/// A `whatwg.Item` (list items) whose classes are Tailwind's.
+@deriver(tailwind.derive_template, attrs: tailwind.TemplateAttrs, uses: [tailwind.DEFAULT, whatwg.Item, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Item for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+pub trait tailwind.StyledItem {}
+
+/// A `whatwg.Document` (a whole page) whose classes are Tailwind's.
+@deriver(tailwind.derive_template, attrs: tailwind.TemplateAttrs, uses: [tailwind.DEFAULT, whatwg.Document, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Document for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+pub trait tailwind.StyledDocument {}
+
+/// The deriver of `tailwind.StyledTemplate`, `StyledInline`, `StyledItem` and `StyledDocument`, on
+/// Tailwind's default theme.
+@budget(max_steps: 4000000000)
+pub fn tailwind.derive_template(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    tailwind.derive_template_with(s, tailwind.DEFAULT)?
+}
+
+/// A deriver of styled templates on stylesheet `compiler`: for traits of your own, with your own
+/// theme. Its trait's `@deriver` has `attrs: tailwind.TemplateAttrs`, and `uses` the `const`
+/// holding `compiler` (which the CSS is built from when the program is compiled), the template's
+/// `whatwg` trait (`whatwg.Inline` with `whatwg.Template`), `whatwg.Lens`, `whatwg.Extract` and
+/// `tailwind.Classes`; its `outputs` are their impls and the two constants:
+///
+///     pub const app.TAILWIND: tailwind.Compiler = tailwind.compiler("""
+///         @import "tailwindcss";
+///         @theme { --color-brand: #123456; }
+///         """)
+///
+///     @deriver(app.derive_template, attrs: tailwind.TemplateAttrs, uses: [app.TAILWIND, whatwg.Template, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Template for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+///     pub trait app.Styled {}
+///
+///     @budget(max_steps: 4000000000)
+///     pub fn app.derive_template(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+///         tailwind.derive_template_with(s, app.TAILWIND)?
+///     }
+///
+/// The kind of template is the `whatwg` trait in `uses`: `whatwg.Document`, `whatwg.Item`,
+/// `whatwg.Inline`, else `whatwg.Template`.
+pub fn tailwind.derive_template_with(s: std.meta.Schema, compiler: tailwind.Compiler) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    if compiler.error is .Some(e) { fail std.meta.Refused { field: "", reason: "tailwind: ${e}" } }
+    let attrs = std.meta.def_attrs(s, s.target)
+    let src = std.meta.attr_str(attrs, "src", "")?
+    let minify = std.meta.attr_bool(attrs, "minify")?
+    let t = whatwg.TemplateAttrs { src: src.clone(), inline_styles: std.meta.attr_bool(attrs, "inline_styles")? }
+    let b = std.meta.builder(s)
+    let theme = std.meta.push_expr(mut b, std.meta.ExprNode.Def { target: template_theme(s)? })
+    let lens = std.meta.declared_use(s, "whatwg.Lens")?
+    let classes_trait = std.meta.declared_use(s, "tailwind.Classes")?
+    // The template first: a class is only checked in a template that reads.
+    let made = whatwg.template_items(mut b, s, template_kind(s), t)?
+    let classes = whatwg.template_classes(src)
+    check_classes(classes, compiler, "")?
+    let self_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: s.target, args: [] })
+    // The CSS is built when the program is compiled, from the template's classes and those of the
+    // templates it holds (`whatwg.template_classes_of`), whichever trait they derive.
+    let flag = std.meta.bool_lit(mut b, minify)
+    let css_value = quote { tailwind.template_css($theme, $lens.lens_spec::<$(self_ty)>(), $flag) }
+    let css = std.meta.push_expr(mut b, std.meta.ExprNode.Def { target: std.meta.emitted_def(0) })
+    let hash_value = quote { tailwind.css_hash($css) }
+    let hash = std.meta.push_expr(mut b, std.meta.ExprNode.Def { target: std.meta.emitted_def(1) })
+    let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let name = std.meta.def_info(s, s.target).name
+    let joined = std.text.join(classes, " ")
+    let class = std.meta.str_lit(mut b, joined)
+    let of_value = std.meta.str_lit(mut b, joined)
+    let items: Vec<std.meta.Item> = [
+        std.meta.Item.Const { name: "${name}_TAILWIND_CSS", ty: str_ty, value: css_value },
+        std.meta.Item.Const { name: "${name}_TAILWIND_CSS_HASH", ty: str_ty, value: hash_value },
+    ]
+    for it in made { items.push(it.clone()) }
+    items.push(std.meta.Item.Impl { trait_def: classes_trait, self_type: self_ty, fns: [
+        std.meta.ImplFn { name: "class", overflow: .Default, body: class },
+        std.meta.ImplFn { name: "classes", overflow: .Default, body: of_value },
+        std.meta.ImplFn { name: "css", overflow: .Default, body: css },
+        std.meta.ImplFn { name: "css_hash", overflow: .Default, body: hash },
+    ] })
+    std.meta.items(b, items)
+}
+
+/// The stylesheet for the classes of template `spec` and of the templates it holds (the styled
+/// templates' constants).
+pub fn tailwind.template_css(compiler: tailwind.Compiler, spec: whatwg.LensSpec, minify: bool) -> str {
+    compiler.build_with(whatwg.spec_classes(spec), tailwind.Output { minify })
+}
+
+/// The kind of template the deriving trait makes: the `whatwg` trait it uses.
+priv fn template_kind(s: std.meta.Schema) -> whatwg.Content {
+    if uses_path(s, "whatwg.Document") { return .Page }
+    if uses_path(s, "whatwg.Item") { return .Items }
+    if uses_path(s, "whatwg.Inline") { return .Phrasing }
+    .Flow
+}
+
+priv fn uses_path(s: std.meta.Schema, path: str) -> bool {
+    for d in s.uses { if std.meta.def_info(s, d).path == path { return true } }
+    false
+}
+
+/// The `const` holding the stylesheet: the one the deriving trait uses that isn't a trait.
+priv fn template_theme(s: std.meta.Schema) -> std.meta.Def fails { std.meta.Refused } {
+    for d in s.uses {
+        if !(std.meta.def_info(s, d).shape is .Trait { .. }) { return d }
+    }
+    fail std.meta.Refused { field: "", reason: "the trait's @deriver `uses` the `const` holding its stylesheet (a `tailwind.Compiler`)" }
+}

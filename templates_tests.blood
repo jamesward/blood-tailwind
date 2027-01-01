@@ -1,0 +1,200 @@
+namespace tailwind
+
+@derive(tailwind.StyledInline)
+@tailwind.StyledInline(src: """
+    <span class="rounded bg-amber-100 px-2 {{tone}} text-amber-900">{{label}}</span>
+    """)
+pub struct tailwind.TestTplBadge {
+    label: str
+    tone: str
+}
+
+@derive(tailwind.StyledItem)
+@tailwind.StyledItem(src: """
+    <li class="flex gap-2 hover:bg-slate-100">{{name}} {{badge}}</li>
+    """)
+pub struct tailwind.TestTplRow {
+    name: str
+    badge: tailwind.TestTplBadge
+}
+
+// A plain whatwg template held by a styled one: its classes are in the page's CSS too.
+@derive(whatwg.Template)
+@whatwg.Template(src: """
+    <footer class="mt-8 text-sm">{{note}}</footer>
+    """)
+pub struct tailwind.TestTplFooter {
+    note: str
+}
+
+@derive(tailwind.StyledDocument)
+@tailwind.StyledDocument(src: """
+    <!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8"><title>{{title}}</title></head>
+    <body class="bg-slate-950 md:p-8 p-4">
+    <main><ul class="space-y-2">{{#each rows as r}}{{r}}{{/each}}</ul>{{footer}}</main>
+    </body>
+    </html>
+    """)
+pub struct tailwind.TestTplDoc {
+    title: str
+    rows: Vec<tailwind.TestTplRow>
+    footer: tailwind.TestTplFooter
+}
+
+@derive(tailwind.StyledTemplate)
+@tailwind.StyledTemplate(src: """
+    <div class="p-4 hover:flex">{{text}}</div>
+    """, minify: true)
+pub struct tailwind.TestSmallTemplate {
+    text: str
+}
+
+test "styled templates: render as whatwg templates" {
+    let row = tailwind.TestTplRow { name: "A", badge: tailwind.TestTplBadge { label: "new", tone: "font-bold" } }
+    assert whatwg.render_items(row).as_str() == "<li class=\"flex gap-2 hover:bg-slate-100\">A <span class=\"rounded bg-amber-100 px-2 font-bold text-amber-900\">new</span></li>"
+    let small = tailwind.TestSmallTemplate { text: "hi" }
+    assert whatwg.render(small).as_str() == "<div class=\"p-4 hover:flex\">hi</div>"
+}
+
+test "styled templates: class() is the classes the template writes out" {
+    // `{{tone}}` isn't known when compiled: only the literal words are classes
+    assert tailwind.TestTplBadge.class() == "rounded bg-amber-100 px-2 text-amber-900"
+    assert tailwind.TestTplRow.class() == "flex gap-2 hover:bg-slate-100"
+    assert tailwind.TestTplDoc.class() == "bg-slate-950 md:p-8 p-4 space-y-2"
+}
+
+test "styled templates: css() has their classes, for browsers" {
+    let css = tailwind.TestTplBadge.css()
+    assert css.contains(".bg-amber-100 {\n    background-color: var(--color-amber-100);")
+    assert css.contains("--color-amber-900: oklch(")
+    assert !css.contains(".flex {")
+    // range queries as `min-width`, as for browsers
+    assert tailwind.TestTplDoc.css().contains("@media (min-width: 48rem) {\n    .md\\:p-8 {")
+}
+
+test "styled templates: css() has the classes of the templates they hold" {
+    let row = tailwind.TestTplRow.css()
+    assert row.contains(".hover\\:bg-slate-100:hover {")
+    assert row.contains(".bg-amber-100 {")
+    let page = tailwind.TestTplDoc.css()
+    // its own, its rows', their badges', and the plain whatwg footer's
+    assert page.contains(".bg-slate-950 {")
+    assert page.contains(":where(.space-y-2 > :not(:last-child))")
+    assert page.contains(".gap-2 {")
+    assert page.contains(".text-amber-900 {")
+    assert page.contains(".mt-8 {")
+    assert page.contains(".text-sm {")
+    assert page == tailwind.DEFAULT.build_for_browsers(["bg-slate-950", "md:p-8", "p-4", "space-y-2", "flex", "gap-2", "hover:bg-slate-100", "rounded", "bg-amber-100", "px-2", "text-amber-900", "mt-8", "text-sm"])
+}
+
+test "styled templates: minify and css_hash()" {
+    assert tailwind.TestSmallTemplate.css() == tailwind.DEFAULT.build_with(["p-4", "hover:flex"], tailwind.Output { minify: true })
+    assert !tailwind.TestSmallTemplate.css().contains("\n  ")
+    assert tailwind.TestSmallTemplate.css_hash() == tailwind.css_hash(tailwind.TestSmallTemplate.css())
+    assert tailwind.TestTplDoc.css_hash().len() == 16
+}
+
+// A theme of the program's own, with a trait of its own.
+
+pub const tailwind.TEST_THEME: tailwind.Compiler = tailwind.compiler("""
+    @import "tailwindcss";
+    @theme { --color-brand: #123456; }
+    @custom-variant hocus (&:hover, &:focus);
+    """)
+
+@deriver(tailwind.derive_test_template, attrs: tailwind.TemplateAttrs, uses: [tailwind.TEST_THEME, whatwg.Template, whatwg.Lens, whatwg.Extract, tailwind.Classes], outputs: ["impl whatwg.Template for {T}", "impl whatwg.Lens for {T}", "impl whatwg.Extract for {T}", "impl tailwind.Classes for {T}", "const {T}_TAILWIND_CSS", "const {T}_TAILWIND_CSS_HASH"])
+pub trait tailwind.TestTemplate {}
+
+@budget(max_steps: 4000000000)
+pub fn tailwind.derive_test_template(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    tailwind.derive_template_with(s, tailwind.TEST_THEME)?
+}
+
+@derive(tailwind.TestTemplate)
+@tailwind.TestTemplate(src: """
+    <button class="bg-brand hocus:bg-brand/80 p-4">{{label}}</button>
+    """)
+pub struct tailwind.TestBrandButton {
+    label: str
+}
+
+test "styled templates: a theme of your own" {
+    assert whatwg.render(tailwind.TestBrandButton { label: "Go" }).as_str() == "<button class=\"bg-brand hocus:bg-brand/80 p-4\">Go</button>"
+    let css = tailwind.TestBrandButton.css()
+    assert css.contains("--color-brand: #123456;")
+    assert css.contains(".hocus\\:bg-brand\\/80:hover, .hocus\\:bg-brand\\/80:focus {")
+    assert css == tailwind.TEST_THEME.build_for_browsers(["bg-brand", "hocus:bg-brand/80", "p-4"])
+}
+
+// What the deriver refuses, run against a schema built here: a struct with a field `c: str`,
+// deriving `tailwind.StyledTemplate` (or a trait of the program's own whose `uses` are `uses`).
+
+priv fn tpl_def(name: str, path: str, move shape: std.meta.DefShape) -> std.meta.DefInfo {
+    std.meta.DefInfo { name: name.clone(), has_origin: true, shape, path: path.clone(), generic_path: "", type_args: [], doc: "" }
+}
+
+priv fn tpl_schema(src: str, uses_paths: Vec<str>) -> std.meta.Schema {
+    let defs: Vec<std.meta.DefInfo> = [
+        tpl_def("Card", "test.Card", .Struct { linear: false, fields: [std.meta.Field { name: "c", ty: std.meta.Ty { id: 0 }, born: "c", attrs: [], refined: .None }] }),
+        tpl_def("StyledTemplate", "tailwind.StyledTemplate", .Trait { fns: [] }),
+    ]
+    let uses: Vec<std.meta.Def> = []
+    for p in uses_paths {
+        uses.push(std.meta.Def { id: defs.len() })
+        let shape: std.meta.DefShape = if p.ends_with("DEFAULT") || p.ends_with("THEME") { .Other } else { .Trait { fns: [] } }
+        defs.push(tpl_def(p, p, shape))
+    }
+    std.meta.Schema {
+        target: std.meta.Def { id: 0 },
+        trait_def: std.meta.Def { id: 1 },
+        defs,
+        types: [std.meta.TyNode.Str],
+        implemented: [],
+        uses,
+        layouts: [],
+        def_attrs: [[std.meta.AttrArg { key: "src", value: .Str { value: src.clone() } }]],
+    }
+}
+
+priv fn tpl_refusal(src: str, compiler: tailwind.Compiler) -> str {
+    let s = tpl_schema(src, ["tailwind.DEFAULT", "whatwg.Template", "whatwg.Lens", "whatwg.Extract", "tailwind.Classes"])
+    let made = try tailwind.derive_template_with(s, compiler)
+    match made {
+        .Ok(_) => "",
+        .Err(std.meta.Refused { reason, .. }) => reason.clone(),
+    }
+}
+
+test "styled templates: a class that isn't one doesn't compile, naming the nearest" {
+    assert tpl_refusal("<div class=\"p-4 flex\">{{c}}</div>", tailwind.DEFAULT) == ""
+    let why = tpl_refusal("<div class=\"p-4 bg-red-955\">{{c}}</div>", tailwind.DEFAULT)
+    assert why == tailwind.why_not("bg-red-955", tailwind.DEFAULT.ds)
+    assert why.starts_with("`bg-red-955` isn't a Tailwind class")
+    assert why.contains("did you mean bg-red-950")
+    assert tpl_refusal("<p class=\"hover:flx\">{{c}}</p>", tailwind.DEFAULT).contains("`hover:flx`")
+}
+
+test "styled templates: classes beside holes are checked, words with holes aren't" {
+    assert tpl_refusal("<div class=\"bg-{{c}}-500 p-4 {{c}}\">x</div>", tailwind.DEFAULT) == ""
+    assert tpl_refusal("<div class=\"{{c}} p-44x\">x</div>", tailwind.DEFAULT).starts_with("`p-44x` isn't a Tailwind class")
+}
+
+test "styled templates: the template is checked first, as whatwg checks it" {
+    assert tpl_refusal("<div class=\"bg-red-955\"><li>{{c}}</li></div>", tailwind.DEFAULT).starts_with("template line 1: ")
+    assert tpl_refusal("<div class=\"p-4\">{{nope}}</div>", tailwind.DEFAULT) == "template line 1: `{{nope}}`: the struct has no field `nope`"
+}
+
+test "styled templates: a theme's own classes, only on that theme" {
+    assert tpl_refusal("<div class=\"bg-brand hocus:p-4\">{{c}}</div>", tailwind.DEFAULT).starts_with("`bg-brand` isn't a Tailwind class")
+    assert tpl_refusal("<div class=\"bg-brand hocus:p-4\">{{c}}</div>", tailwind.TEST_THEME) == ""
+    let bad = tailwind.compiler("@import \"tailwindcss\"; @utility x { @apply nope; }")
+    assert tpl_refusal("<div>{{c}}</div>", bad).starts_with("tailwind: ")
+}
+
+test "styled templates: a trait of your own uses its stylesheet's const" {
+    let s = tpl_schema("<div class=\"p-4\">{{c}}</div>", ["whatwg.Template", "whatwg.Lens", "whatwg.Extract", "tailwind.Classes"])
+    let made = try tailwind.derive_template_with(s, tailwind.DEFAULT)
+    assert made.err() is .Some(std.meta.Refused { reason: "the trait's @deriver `uses` the `const` holding its stylesheet (a `tailwind.Compiler`)", .. })
+}

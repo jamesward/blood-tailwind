@@ -1,3 +1,22 @@
 Lock {
-  deps: []
+  deps: [
+    LockedDep {
+      name: "html"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:c923c8d8fe4500e20c7ab678733633a1784e84b34169d542c1b66d4313fafcbf"
+      path: "pkg/html"
+    }
+    LockedDep {
+      name: "whatwg"
+      url: "https://github.com/jamesward/blood-html"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "8cc9e7b1cd4ae9d7887f9d3d812e851326c8b634"
+      hash: "blake3:2134c132cf0d2b42a3fb622dad69af190da6a5b87b0579be33c3ccf30fe1a91b"
+      deps: ["html"]
+    }
+  ]
 }

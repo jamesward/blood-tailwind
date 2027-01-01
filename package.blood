@@ -2,4 +2,5 @@ Package {
     name: "tailwind"
     version: "0.1.0"
     toolchain: "0.0.30"
+    deps: [Dep { name: "whatwg", source: .Git { url: "https://github.com/jamesward/blood-html", branch: "main" } }]
 }
