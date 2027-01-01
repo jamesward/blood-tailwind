@@ -508,7 +508,7 @@ priv fn tailwind.Compiler.build_nodes_checked(c: tailwind.Compiler, classes: Vec
     tailwind.add_usage(utilities, mut usage)
     let filled = insert_utilities(c.ast, utilities, c.live, usage, false)
     let lowered = tailwind.optimize_with(filled, c.ds.theme, move usage, tailwind.Polyfills {}, c.live)
-    let header = tailwind.Node.Comment { value: "! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com " }
+    let header = tailwind.Node.Comment { value: "! tailwindcss v${tailwind.version()} | MIT License | https://tailwindcss.com " }
     let doc: Vec<tailwind.Node> = [header]
     for n in move lowered { doc.push(move n) }
     (doc, invalid)

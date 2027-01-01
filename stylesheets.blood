@@ -13,6 +13,9 @@ pub fn tailwind.package_stylesheet(path: str) -> Option<str> {
     }
 }
 
+/// The version of Tailwind CSS this port is of.
+pub fn tailwind.version() -> str { "4.3.5" }
+
 priv fn index_css() -> str { r##"@layer theme, base, components, utilities;
 
 @layer theme {
