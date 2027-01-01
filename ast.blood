@@ -110,26 +110,30 @@ priv fn stringify(mut out: str, node: tailwind.Node, depth: u64) {
 
 /// `value` escaped as a CSS identifier: `CSS.escape`.
 pub fn tailwind.escape(value: str) -> str {
-    let out = std.bytes.Bytes.new()
     let n = value.len()
     if n == 1 && value.byte(0) == '-' { return "\\-" }
-    let first = if n > 0 { value.byte(0) } else { 0u8 }
+    let b: [u8] = value
+    let first = if n > 0 { b[0] } else { 0u8 }
+    // what's been read since `from` is kept as it is, and copied at once
+    let out = ""
+    let from: u64 = 0
     for i in 0..n {
-        let c = value.byte(i)
-        if c == 0u8 { out.push_str("\u{FFFD}"); continue }
+        let c = b[i]
+        if (c >= 'a' && c <= 'z') || c == '-' || c >= 128u8 || c == '_' || (c >= 'A' && c <= 'Z') { continue }
         let digit = c >= '0' && c <= '9'
-        if (c >= 1u8 && c <= 31u8) || c == 127u8 || (i == 0 && digit) || (i == 1 && digit && first == '-') {
-            out.push_str("\\${hex(c)} ")
+        if digit && i != 0 && !(i == 1 && first == '-') { continue }
+        out.push(value[from..i])
+        from = i + 1
+        if c == 0u8 { out.push("\u{FFFD}"); continue }
+        if (c >= 1u8 && c <= 31u8) || c == 127u8 || digit {
+            out.push("\\${hex(c)} ")
             continue
         }
-        if c >= 128u8 || c == '-' || c == '_' || digit || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
-            out.push_byte(c)
-            continue
-        }
-        out.push_byte('\\')
-        out.push_byte(c)
+        out.push("\\")
+        out.push(value[i..i + 1])
     }
-    out.to_str() ?? ""
+    out.push(value[from..n])
+    out
 }
 
 priv fn hex(c: u8) -> str {

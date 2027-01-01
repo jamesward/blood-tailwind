@@ -12,6 +12,8 @@ priv struct Rule {
     count: u64
     variants: Vec<tailwind.Variant>
     raw: str
+    /// The ranks of its variants, highest first, once they're known.
+    ranked: Vec<u64> = []
 }
 
 /// Each class of `raws` that the design system has, compiled and sorted; and those it hasn't.
@@ -28,9 +30,9 @@ pub fn tailwind.compile_candidates_with(raws: Vec<str>, ds: tailwind.DesignSyste
         let found = false
         if ds.ignored.contains(raw) { invalid.push(raw.clone()); continue }
         for c in tailwind.parse_candidate(raw, ds) {
-            for r in compile_ast_nodes(c, ds, respect_important) {
+            for r in move compile_ast_nodes(c, ds, respect_important) {
                 found = true
-                rules.push(r.clone())
+                rules.push(move r)
             }
         }
         if !found { invalid.push(raw.clone()) }
@@ -52,13 +54,16 @@ pub fn tailwind.compile_candidates_with(raws: Vec<str>, ds: tailwind.DesignSyste
         if i > 0 && tailwind.compare_variants(used[i - 1], used[i], ds) != .Equal { place += 1 }
         rank.insert(tailwind.variant_key(used[i]), place)
     }
-    rules.sort_by() { a, z => compare_rules(a, z, rank) }
-    ([r.node.clone() for r in rules], invalid)
+    for i in 0..rules.len() { rules[i].ranked = ranks(rules[i].variants, rank) }
+    rules.sort_by() { a, z => compare_rules(a, z) }
+    let nodes: Vec<tailwind.Node> = []
+    for r in move rules { nodes.push(move r.node) }
+    (nodes, invalid)
 }
 
-priv fn compare_rules(a: Rule, z: Rule, rank: Map<str, u64>) -> Ordering {
-    let av = ranks(a.variants, rank)
-    let zv = ranks(z.variants, rank)
+priv fn compare_rules(a: Rule, z: Rule) -> Ordering {
+    let av = a.ranked
+    let zv = z.ranked
     // the variants as a bit set: the highest bit that differs decides
     let i: u64 = 0
     while i < av.len() && i < zv.len() {
@@ -119,9 +124,9 @@ pub fn tailwind.compare_alphanumeric(a: str, z: str) -> Ordering {
 priv fn compile_ast_nodes(c: tailwind.Candidate, ds: tailwind.DesignSystem, respect_important: bool) -> Vec<Rule> {
     let out: Vec<Rule> = []
     let selector = ".${tailwind.escape(c.raw)}"
-    for nodes in compile_base(c, ds) {
+    for nodes in move compile_base(c, ds) {
         let (order, count) = property_sort(nodes, ds)
-        let body = if c.important || (ds.important && respect_important) { important(nodes) } else { nodes.clone() }
+        let body = if c.important || (ds.important && respect_important) { important(nodes) } else { move nodes }
         let node = tailwind.Node.Rule { selector: selector.clone(), nodes: body }
         let ok = for v in c.variants {
             match apply_variant(node, v, ds, 0) {
@@ -131,8 +136,10 @@ priv fn compile_ast_nodes(c: tailwind.Candidate, ds: tailwind.DesignSystem, resp
         } else { true }
         if !ok { return [] }
         // a `theme(…)` that doesn't resolve makes the candidate nothing
-        let subst = substitute_node(node, ds.theme) catch { tailwind.BadCss { .. } => return [] }
-        out.push(Rule { node: subst, order, count, variants: c.variants.clone(), raw: c.raw.clone() })
+        if has_function_in(node) {
+            node = substitute_node(node, ds.theme) catch { tailwind.BadCss { .. } => return [] }
+        }
+        out.push(Rule { node: move node, order, count, variants: c.variants.clone(), raw: c.raw.clone() })
     }
     out
 }
@@ -237,6 +244,24 @@ priv fn is_fallback(u: tailwind.Utility) -> bool { u.types.len() > 1 && u.types.
 priv fn property_sort(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> (Vec<u64>, u64) {
     let order: Vec<u64> = []
     let count: u64 = 0
+    // most are declarations only: no queue to fill
+    if for n in nodes { if !(n is .Decl { .. }) { break false } } else { true } {
+        for n in nodes {
+            let .Decl { property, value, .. } = n else { continue }
+            count += 1
+            if property == "--tw-sort" {
+                if ds.property_order.lookup(value) is .Some(idx) {
+                    if !order.contains(idx) { order.push(idx) }
+                    // the declarations after it count, but aren't sorted by
+                    count = nodes.len()
+                    break
+                }
+            }
+            if ds.property_order.lookup(property) is .Some(idx) { if !order.contains(idx) { order.push(idx) } }
+        }
+        order.sort_by() { a, z => if a < z { .Less } else if a > z { .Greater } else { .Equal } }
+        return (order, count)
+    }
     let queue = nodes.clone()
     let seen_sort = false
     let i: u64 = 0
@@ -266,6 +291,18 @@ priv fn property_sort(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> (
 }
 
 // ---- functions in values ----
+
+/// Whether `substitute_node` would change anything in `node`: one of its values or at-rule params
+/// calls one of Tailwind's CSS functions.
+priv fn has_function_in(node: tailwind.Node) -> bool {
+    match node {
+        .Decl { value, .. } => tailwind.has_css_function(value),
+        .Rule { nodes, .. } => for c in nodes { if has_function_in(c) { break true } } else { false },
+        .AtRule { params, nodes, .. } => tailwind.has_css_function(params) || for c in nodes { if has_function_in(c) { break true } } else { false },
+        .Context { nodes, .. } => for c in nodes { if has_function_in(c) { break true } } else { false },
+        _ => false,
+    }
+}
 
 /// `node` with `--spacing(…)` and `--theme(…)` in its values and at-rule params evaluated;
 /// fails as Tailwind throws, when a `theme(…)` doesn't resolve.

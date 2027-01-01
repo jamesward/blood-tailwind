@@ -13,7 +13,7 @@ pub struct tailwind.Polyfills {
 /// What uses which variables: those used outside the theme, and for each variable the theme
 /// variables whose values use it.
 pub struct tailwind.Usage {
-    pub used: Vec<str> = []
+    pub used: Set<str> = Set.new()
     pub deps: Map<str, Vec<str>> = Map.new()
     /// The animations `animation` declarations name.
     pub animations: Vec<str> = []
@@ -46,7 +46,7 @@ priv fn walk_usage(nodes: Vec<tailwind.Node>, mut usage: tailwind.Usage, in_them
                 if theme_here && property.starts_with("--") {
                     for v in vars { usage.deps.push_entry(v.clone(), property.clone()) }
                 } else {
-                    for v in vars { if !usage.used.contains(v) { usage.used.push(v.clone()) } }
+                    for v in vars { let _ = usage.used.insert(v.clone()) }
                 }
             },
             .Rule { nodes: c, .. } => walk_usage(c, mut usage, false),
@@ -58,21 +58,62 @@ priv fn walk_usage(nodes: Vec<tailwind.Node>, mut usage: tailwind.Usage, in_them
     }
 }
 
-/// The variables the `var(…)`s in `value` name.
-pub fn tailwind.variables_in(value: str) -> Vec<str> {
+/// The variables the `var(…)`s in `value` name: the words starting with `--` in them (and in
+/// the functions in them), in order. What `tailwind.parse_value` gives, without building it: the
+/// same scan, keeping for each open function only whether it's in a `var(…)`.
+pub fn tailwind.variables_in(raw: str) -> Vec<str> {
     let out: Vec<str> = []
-    collect_vars(tailwind.parse_value(value), mut out, false)
-    out
-}
-
-priv fn collect_vars(nodes: Vec<tailwind.Value>, mut out: Vec<str>, in_var: bool) {
-    for n in nodes {
-        match n {
-            .Function { value, nodes: c } => collect_vars(c, mut out, in_var || value == "var"),
-            .Word { value } => { if in_var && value.starts_with("--") { out.push(value.clone()) } },
-            _ => {},
+    let input = if raw.contains("\r") { raw.replace("\r\n", "\n") } else { raw.clone() }
+    // for each open function, whether it's a `var(…)` or in one
+    let stack: Vec<bool> = []
+    // the word is what's been read since `start`, as in `parse_value`
+    let b: [u8] = input
+    let n = b.len()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        // the most common: part of a word
+        if c > '\\' || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '%' || (c >= 'A' && c <= 'Z') {
+            i += 1
+            continue
         }
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '/' || c == ')' || c == ':' || c == ',' || c == '=' || c == '>' || c == '<' || c == '\n' || c == ' ' || c == '\t' {
+            // the word ends: in the open function, or dropped by a `)` closing none
+            if i > start && !stack.is_empty() && stack[stack.len() - 1] && b[start] == '-' && i > start + 1 && b[start + 1] == '-' {
+                out.push(input[start..i].clone())
+            }
+            if c == ')' && !stack.is_empty() { let _ = stack.pop() catch { NotFound {} => false } }
+            i += 1
+            start = i
+            continue
+        }
+        if c == '\'' || c == '"' {
+            // a string is part of the word, the quote alone when it's unclosed
+            let j = i + 1
+            while j < n {
+                let p = b[j]
+                if p == '\\' { j += 1 } else if p == c { i = j; break }
+                j += 1
+            }
+            i += 1
+            continue
+        }
+        if c == '(' {
+            let in_var = (!stack.is_empty() && stack[stack.len() - 1]) || (i == start + 3 && b[start] == 'v' && b[start + 1] == 'a' && b[start + 2] == 'r')
+            stack.push(in_var)
+            i += 1
+            start = i
+            continue
+        }
+        i += 1
     }
+    // a word left at the end is at the top level
+    out
 }
 
 /// The names in an `animation` value: its words.
@@ -101,6 +142,89 @@ priv fn is_used(p: str, theme: tailwind.Theme, usage: tailwind.Usage, mut seen: 
     false
 }
 
+/// When the theme's variables are used, worked out once for a stylesheet (`tailwind.liveness`),
+/// so each build needn't go through all of them.
+pub struct tailwind.Liveness {
+    /// The `--animate-*` variables as written, in the theme's order, with the names in their values.
+    pub animations: Vec<(str, Vec<str>)> = []
+    /// The theme's rule (the one holding the theme slot), by how many children it has: which of
+    /// them are always kept (static variables, and those Tailwind's walk of their dependents counts
+    /// as used whatever the classes use), and for each variable those kept when it's used.
+    pub rule_len: u64 = 0
+    pub rule_always: Vec<u64> = []
+    pub rule_by_var: Map<str, Vec<u64>> = Map.new()
+    /// How many dependencies the usage had: with others, the rule's don't hold. `std.u64.MAX` when
+    /// it wasn't worked out, and nothing holds.
+    pub deps: u64 = std.u64.MAX
+}
+
+/// When each of `theme`'s variables is used, given the dependencies in `usage`, and which of the
+/// declarations of the theme's rule in `ast` are.
+pub fn tailwind.liveness(theme: tailwind.Theme, usage: tailwind.Usage, ast: Vec<tailwind.Node>) -> tailwind.Liveness {
+    let l = tailwind.Liveness { deps: dep_count(usage) }
+    for key in theme.values.keys_view() {
+        if !key.starts_with("--animate-") { continue }
+        if theme.values.get_view(key) is .Some(v) { l.animations.push((theme.output_key(key), keyframe_names(v.value))) }
+    }
+    let .Some(children) = live_find_theme_rule(ast) else { return l }
+    l.rule_len = children.len()
+    for i in 0..children.len() {
+        let .Decl { property, value, .. } = children[i] else { l.rule_always.push(i); continue }
+        // what `transform_list` keeps whatever is used: it decides
+        if property == "--tw-sort" || !property.starts_with("--") || value == "initial" { l.rule_always.push(i); continue }
+        // `is_used` with nothing used: where it stops with nothing used, it stops whatever is used
+        // (it goes the same way until it meets a used variable), so it's used when one of the
+        // variables it met is
+        let seen: Vec<str> = []
+        if is_used(property, theme, usage, mut seen) { l.rule_always.push(i); continue }
+        for v in seen { l.rule_by_var.push_entry(v.clone(), i) }
+    }
+    l
+}
+
+/// The children of the theme's rule in `nodes`: the first rule holding the theme slot.
+priv fn live_find_theme_rule(nodes: Vec<tailwind.Node>) -> Option<Vec<tailwind.Node>> {
+    for n in nodes {
+        match n {
+            .Rule { nodes: c, .. } => {
+                if for k in c { if tailwind.is_theme_slot(k) { break true } } else { false } { return .Some(c.clone()) }
+                if live_find_theme_rule(c) is .Some(found) { return .Some(found) }
+            },
+            .AtRule { name, nodes: c, .. } => {
+                if name == "@keyframes" { continue }
+                if live_find_theme_rule(c) is .Some(found) { return .Some(found) }
+            },
+            .Context { nodes: c, .. } => { if live_find_theme_rule(c) is .Some(found) { return .Some(found) } },
+            _ => {},
+        }
+    }
+    .None
+}
+
+/// `children`, the theme's rule's, without the variables `optimize` drops as unused, or `.None`
+/// when `live` doesn't hold for them and `usage`. What's left, `optimize` keeps.
+pub fn tailwind.live_theme_rule(live: tailwind.Liveness, children: Vec<tailwind.Node>, usage: tailwind.Usage) -> Option<Vec<tailwind.Node>> {
+    if live.deps == std.u64.MAX || live.rule_len != children.len() || live.deps != dep_count(usage) { return .None }
+    if !(for k in children { if tailwind.is_theme_slot(k) { break true } } else { false }) { return .None }
+    let keep = live.rule_always.clone()
+    for v in usage.used.items_view() {
+        if live.rule_by_var.get_view(v) is .Some(at) { for i in at { keep.push(i) } }
+    }
+    keep.sort()
+    let out: Vec<tailwind.Node> = []
+    for j in 0..keep.len() {
+        if j > 0 && keep[j] == keep[j - 1] { continue }
+        out.push(children[keep[j]].clone())
+    }
+    .Some(out)
+}
+
+priv fn dep_count(usage: tailwind.Usage) -> u64 {
+    let n: u64 = 0
+    usage.deps.for_each() { _, v => n += v.len() }
+    n
+}
+
 @derive(Copy)
 priv struct Ctx {
     theme: bool
@@ -119,14 +243,29 @@ priv struct Opt {
 
 /// `ast` ready to write out. `usage` is what's used, the utilities' uses included.
 pub fn tailwind.optimize(ast: Vec<tailwind.Node>, theme: tailwind.Theme, move usage: tailwind.Usage, polyfills: tailwind.Polyfills) -> Vec<tailwind.Node> {
-    // the animations of the used `--animate-*` variables are used too
-    for key in theme.values.keys_view() {
-        if !key.starts_with("--animate-") { continue }
-        let p = theme.output_key(key)
-        let seen: Vec<str> = []
-        if !is_used(p, theme, usage, mut seen) { continue }
-        let .Some(v) = theme.values.get_view(key) else { continue }
-        for name in keyframe_names(v.value) { if !usage.animations.contains(name) { usage.animations.push(name.clone()) } }
+    tailwind.optimize_with(ast, theme, move usage, polyfills, tailwind.Liveness {})
+}
+
+/// `optimize`, with `live`: `tailwind.liveness` of `theme` (and of the usage before the
+/// utilities', for it to save the most).
+pub fn tailwind.optimize_with(ast: Vec<tailwind.Node>, theme: tailwind.Theme, move usage: tailwind.Usage, polyfills: tailwind.Polyfills, live: tailwind.Liveness) -> Vec<tailwind.Node> {
+    // the animations of the used `--animate-*` variables are used too: `live` has them, when it
+    // was worked out (for `theme`)
+    if live.deps != std.u64.MAX {
+        for (p, names) in live.animations {
+            let seen: Vec<str> = []
+            if !is_used(p, theme, usage, mut seen) { continue }
+            for name in names { if !usage.animations.contains(name) { usage.animations.push(name.clone()) } }
+        }
+    } else {
+        for key in theme.values.keys_view() {
+            if !key.starts_with("--animate-") { continue }
+            let p = theme.output_key(key)
+            let seen: Vec<str> = []
+            if !is_used(p, theme, usage, mut seen) { continue }
+            let .Some(v) = theme.values.get_view(key) else { continue }
+            for name in keyframe_names(v.value) { if !usage.animations.contains(name) { usage.animations.push(name.clone()) } }
+        }
     }
     let o = Opt { usage: move usage, polyfills, at_roots: [], seen_properties: [], root_fallbacks: [], universal_fallbacks: [] }
     let (out, _) = transform_list(ast, mut o, theme, Ctx { theme: false, keyframes: false, supports_color_mix: false }, 0, .Root)

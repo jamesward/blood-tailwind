@@ -33,66 +33,71 @@ priv fn is_separator(c: u8) -> bool { c == ':' || c == ',' || c == '=' || c == '
 
 /// `input` as value nodes.
 pub fn tailwind.parse_value(raw: str) -> Vec<tailwind.Value> {
-    let input = raw.replace("\r\n", "\n")
+    let input = if raw.contains("\r") { raw.replace("\r\n", "\n") } else { raw.clone() }
     let ast: Vec<tailwind.Value> = []
     let stack: Vec<Open> = []
-    let buffer = std.bytes.Bytes.new()
-    let n = input.len()
+    // A word is what's between the last boundary (a separator, `/`, a parenthesis) and here:
+    // every byte read since is part of it. So there's no buffer to fill byte by byte, which a
+    // deriver does slowly.
+    let b: [u8] = input
+    let n = b.len()
+    let start: u64 = 0
     let i: u64 = 0
     while i < n {
-        let c = input.byte(i)
+        let c = b[i]
+        // the most common: part of a word (none of `/`, separators, quotes, parentheses or `\`)
+        if c > '\\' || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '%' || (c >= 'A' && c <= 'Z') {
+            i += 1
+            continue
+        }
         if c == '\\' {
-            buffer.push_byte(c)
-            if i + 1 < n { buffer.push_byte(input.byte(i + 1)) }
             i += 2
             continue
         }
         if c == '/' {
-            flush(mut buffer, mut stack, mut ast)
+            pv_word(input, start, i, mut stack, mut ast)
             add(mut stack, mut ast, tailwind.Value.Word { value: "/" })
             i += 1
+            start = i
             continue
         }
         if is_separator(c) {
-            flush(mut buffer, mut stack, mut ast)
+            pv_word(input, start, i, mut stack, mut ast)
             let end = i + 1
-            while end < n && is_separator(input.byte(end)) { end += 1 }
+            while end < n && is_separator(b[end]) { end += 1 }
             add(mut stack, mut ast, tailwind.Value.Separator { value: input[i..end].clone() })
             i = end
+            start = i
             continue
         }
         if c == '\'' || c == '"' {
-            let start = i
+            // a string is part of the word; an unclosed quote is just the quote
             let j = i + 1
             while j < n {
-                let p = input.byte(j)
+                let p = b[j]
                 if p == '\\' { j += 1 } else if p == c { i = j; break }
                 j += 1
             }
-            buffer.push_str(input[start..i + 1])
             i += 1
             continue
         }
         if c == '(' {
-            stack.push(Open { name: buffer.to_str() ?? "", nodes: [] })
-            buffer.clear()
+            stack.push(Open { name: input[start..i].clone(), nodes: [] })
             i += 1
+            start = i
             continue
         }
         if c == ')' {
             if !stack.is_empty() {
                 let top = stack.len() - 1
-                if !buffer.is_empty() { stack[top].nodes.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
-                buffer.clear()
+                if i > start { stack[top].nodes.push(tailwind.Value.Word { value: input[start..i].clone() }) }
                 let open = stack.pop() catch { NotFound {} => Open { name: "", nodes: [] } }
                 add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
-            } else {
-                buffer.clear()
             }
             i += 1
+            start = i
             continue
         }
-        buffer.push_byte(c)
         i += 1
     }
     // unclosed functions stand where they were opened, as Tailwind's do
@@ -100,14 +105,14 @@ pub fn tailwind.parse_value(raw: str) -> Vec<tailwind.Value> {
         let open = stack.pop() catch { NotFound {} => break }
         add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
     }
-    if !buffer.is_empty() { ast.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
+    if n > start { ast.push(tailwind.Value.Word { value: input[start..n].clone() }) }
     ast
 }
 
-priv fn flush(mut buffer: std.bytes.Bytes, mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>) {
-    if buffer.is_empty() { return }
-    add(mut stack, mut ast, tailwind.Value.Word { value: buffer.to_str() ?? "" })
-    buffer.clear()
+/// The word `input[start..end]`, when there's one, added.
+priv fn pv_word(input: str, start: u64, end: u64, mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>) {
+    if end <= start { return }
+    add(mut stack, mut ast, tailwind.Value.Word { value: input[start..end].clone() })
 }
 
 priv fn add(mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>, move node: tailwind.Value) {
@@ -119,39 +124,39 @@ priv fn add(mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>, move node: tailw
 /// `input` split at `separator` where it isn't in brackets, parentheses, braces or a string.
 pub fn tailwind.segment(input: str, separator: u8) -> Vec<str> {
     let parts: Vec<str> = []
-    let closing = std.bytes.Bytes.new()
+    // the brackets open, each by the one that closes it
+    let closing: Vec<u8> = []
     let last: u64 = 0
-    let n = input.len()
+    let b: [u8] = input
+    let n = b.len()
     let i: u64 = 0
     while i < n {
-        let c = input.byte(i)
-        if closing.is_empty() && c == separator {
+        let c = b[i]
+        if c == separator && closing.is_empty() {
             parts.push(input[last..i].clone())
             last = i + 1
             i += 1
             continue
         }
+        // the most common: none of `\`, quotes or brackets
+        if (c > ']' && c != '{' && c != '}') || (c >= '0' && c <= '9') || c == '-' { i += 1; continue }
         if c == '\\' { i += 2; continue }
         if c == '\'' || c == '"' {
             i += 1
             while i < n {
-                let p = input.byte(i)
+                let p = b[i]
                 if p == '\\' { i += 2; continue }
                 if p == c { break }
                 i += 1
             }
         } else if c == '(' {
-            closing.push_byte(')')
+            closing.push(')')
         } else if c == '[' {
-            closing.push_byte(']')
+            closing.push(']')
         } else if c == '{' {
-            closing.push_byte('}')
+            closing.push('}')
         } else if c == ')' || c == ']' || c == '}' {
-            if !closing.is_empty() && closing.view_of()[closing.len() - 1] == c {
-                let keep = closing.view_of()[0..closing.len() - 1].to_vec()
-                closing.clear()
-                closing.push_bytes(keep)
-            }
+            if !closing.is_empty() && closing[closing.len() - 1] == c { let _ = closing.pop() catch { NotFound {} => c } }
         }
         i += 1
     }

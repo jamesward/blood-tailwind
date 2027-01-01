@@ -1,0 +1,348 @@
+/// The faster scans (`parse_value`, `segment`, `variables_in`, `escape`) give what the
+/// straightforward ones they replace gave, and a build with the theme's liveness worked out once
+/// is the build without it.
+namespace tailwind
+
+priv fn fp_old_vars(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    fp_collect(tailwind.parse_value(value), mut out, false)
+    out
+}
+
+priv fn fp_collect(nodes: Vec<tailwind.Value>, mut out: Vec<str>, in_var: bool) {
+    for n in nodes {
+        match n {
+            .Function { value, nodes: c } => fp_collect(c, mut out, in_var || value == "var"),
+            .Word { value } => { if in_var && value.starts_with("--") { out.push(value.clone()) } },
+            _ => {},
+        }
+    }
+}
+
+test "variables_in as parsing" {
+    let cases: Vec<str> = ["var(--a)", "var(--a, var(--b))", "calc(var(--a) * 2)", "var(--a", "var(--a, --b", "--a var(--b)/var(--c)", "x) var(--a)", "var(\"--x\" --y)", "var('--x) --z", "var(--a\\,b)", "var(--a,calc(--b))", "v\\ar(--a)", "var(--a\r\n--b)", "(var(--a))", "var(--a)--b", "var(--a)) --b)", "var(--x:--y)", "var(--a\\", "fn(var(--a)) var(--b, fn(--c, var(--d)))"]
+    for c in cases {
+        let a = tailwind.variables_in(c)
+        let b = fp_old_vars(c)
+        if a != b { let _ = dbg((c.clone(), a.clone(), b.clone())) }
+        assert a == b
+    }
+    // every value of the default theme and the golden classes' CSS
+    for i in 0..tailwind.DEFAULT.ds.theme.values.len() {
+        let v = tailwind.DEFAULT.ds.theme.values.values_view()[i].value
+        assert tailwind.variables_in(v) == fp_old_vars(v)
+    }
+}
+
+@overflow(wrap)
+priv fn fp_next(seed: u64) -> u64 { seed * 6364136223846793005 + 1442695040888963407 }
+
+test "variables_in as parsing, random" {
+    let alphabet = "var(--)ab,/ \"'\\\r\n:"
+    let seed: u64 = 12345
+    for _ in 0..30000 {
+        let s = std.bytes.Bytes.new()
+        seed = fp_next(seed)
+        let len = (seed >> 40) % 24
+        for _ in 0..len {
+            seed = fp_next(seed)
+            s.push_byte(alphabet.byte((seed >> 33) % alphabet.len()))
+        }
+        let t = s.to_str() ?? ""
+        let a = tailwind.variables_in(t)
+        let b = fp_old_vars(t)
+        if a != b { let _ = dbg((t.clone(), a.clone(), b.clone())) }
+        assert a == b
+    }
+}
+
+priv fn fp_old_segment(input: str, separator: u8) -> Vec<str> {
+    let parts: Vec<str> = []
+    let closing = std.bytes.Bytes.new()
+    let last: u64 = 0
+    let n = input.len()
+    let i: u64 = 0
+    while i < n {
+        let c = input.byte(i)
+        if closing.is_empty() && c == separator {
+            parts.push(input[last..i].clone())
+            last = i + 1
+            i += 1
+            continue
+        }
+        if c == '\\' { i += 2; continue }
+        if c == '\'' || c == '"' {
+            i += 1
+            while i < n {
+                let p = input.byte(i)
+                if p == '\\' { i += 2; continue }
+                if p == c { break }
+                i += 1
+            }
+        } else if c == '(' {
+            closing.push_byte(')')
+        } else if c == '[' {
+            closing.push_byte(']')
+        } else if c == '{' {
+            closing.push_byte('}')
+        } else if c == ')' || c == ']' || c == '}' {
+            if !closing.is_empty() && closing.view_of()[closing.len() - 1] == c {
+                let keep = closing.view_of()[0..closing.len() - 1].to_vec()
+                closing.clear()
+                closing.push_bytes(keep)
+            }
+        }
+        i += 1
+    }
+    parts.push(input[std.num.min(last, n)..n].clone())
+    parts
+}
+
+test "segment as before, random" {
+    let alphabet = "ab:,/ -)]}([{\"'\\"
+    let seps: Vec<u8> = [':', ',', '/', ' ', '-', ')']
+    let seed: u64 = 777
+    for _ in 0..30000 {
+        let s = std.bytes.Bytes.new()
+        seed = fp_next(seed)
+        let len = (seed >> 40) % 16
+        for _ in 0..len {
+            seed = fp_next(seed)
+            s.push_byte(alphabet.byte((seed >> 33) % alphabet.len()))
+        }
+        let t = s.to_str() ?? ""
+        for sep in seps {
+            let a = tailwind.segment(t, sep)
+            let b = fp_old_segment(t, sep)
+            if a != b { let _ = dbg((t.clone(), a.clone(), b.clone())) }
+            assert a == b
+        }
+    }
+}
+
+test "variables_in as parsing, random, no strings" {
+    let alphabet = "var(--)ab,/ :\n\t<>=-v"
+    let seed: u64 = 999
+    for _ in 0..40000 {
+        let s = std.bytes.Bytes.new()
+        seed = fp_next(seed)
+        let len = (seed >> 40) % 28
+        for _ in 0..len {
+            seed = fp_next(seed)
+            s.push_byte(alphabet.byte((seed >> 33) % alphabet.len()))
+        }
+        let t = s.to_str() ?? ""
+        let a = tailwind.variables_in(t)
+        let b = fp_old_vars(t)
+        if a != b { let _ = dbg((t.clone(), a.clone(), b.clone())) }
+        assert a == b
+    }
+}
+
+priv struct FpOpen {
+    name: str
+    nodes: Vec<tailwind.Value>
+}
+
+
+priv fn fp_old_parse_value(raw: str) -> Vec<tailwind.Value> {
+    let input = raw.replace("\r\n", "\n")
+    let ast: Vec<tailwind.Value> = []
+    let stack: Vec<FpOpen> = []
+    let buffer = std.bytes.Bytes.new()
+    let n = input.len()
+    let i: u64 = 0
+    while i < n {
+        let c = input.byte(i)
+        if c == '\\' {
+            buffer.push_byte(c)
+            if i + 1 < n { buffer.push_byte(input.byte(i + 1)) }
+            i += 2
+            continue
+        }
+        if c == '/' {
+            fp_flush(mut buffer, mut stack, mut ast)
+            fp_add(mut stack, mut ast, tailwind.Value.Word { value: "/" })
+            i += 1
+            continue
+        }
+        if fp_is_sep(c) {
+            fp_flush(mut buffer, mut stack, mut ast)
+            let end = i + 1
+            while end < n && fp_is_sep(input.byte(end)) { end += 1 }
+            fp_add(mut stack, mut ast, tailwind.Value.Separator { value: input[i..end].clone() })
+            i = end
+            continue
+        }
+        if c == '\'' || c == '"' {
+            let start = i
+            let j = i + 1
+            while j < n {
+                let p = input.byte(j)
+                if p == '\\' { j += 1 } else if p == c { i = j; break }
+                j += 1
+            }
+            buffer.push_str(input[start..i + 1])
+            i += 1
+            continue
+        }
+        if c == '(' {
+            stack.push(FpOpen { name: buffer.to_str() ?? "", nodes: [] })
+            buffer.clear()
+            i += 1
+            continue
+        }
+        if c == ')' {
+            if !stack.is_empty() {
+                let top = stack.len() - 1
+                if !buffer.is_empty() { stack[top].nodes.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
+                buffer.clear()
+                let open = stack.pop() catch { NotFound {} => FpOpen { name: "", nodes: [] } }
+                fp_add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
+            } else {
+                buffer.clear()
+            }
+            i += 1
+            continue
+        }
+        buffer.push_byte(c)
+        i += 1
+    }
+    // unclosed functions stand where they were opened, as Tailwind's do
+    while !stack.is_empty() {
+        let open = stack.pop() catch { NotFound {} => break }
+        fp_add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
+    }
+    if !buffer.is_empty() { ast.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
+    ast
+}
+
+priv fn fp_flush(mut buffer: std.bytes.Bytes, mut stack: Vec<FpOpen>, mut ast: Vec<tailwind.Value>) {
+    if buffer.is_empty() { return }
+    fp_add(mut stack, mut ast, tailwind.Value.Word { value: buffer.to_str() ?? "" })
+    buffer.clear()
+}
+
+priv fn fp_add(mut stack: Vec<FpOpen>, mut ast: Vec<tailwind.Value>, move node: tailwind.Value) {
+    if stack.is_empty() { ast.push(move node); return }
+    let top = stack.len() - 1
+    stack[top].nodes.push(move node)
+}
+
+
+priv fn fp_is_sep(c: u8) -> bool { c == ':' || c == ',' || c == '=' || c == '>' || c == '<' || c == '\n' || c == ' ' || c == '\t' }
+
+test "parse_value as before, random" {
+    let alphabet = "va(r)-,/ :\n\t\r\"'\\ab1<>=."
+    let seed: u64 = 4242
+    for _ in 0..40000 {
+        let s = std.bytes.Bytes.new()
+        seed = fp_next(seed)
+        let len = (seed >> 40) % 24
+        for _ in 0..len {
+            seed = fp_next(seed)
+            s.push_byte(alphabet.byte((seed >> 33) % alphabet.len()))
+        }
+        let t = s.to_str() ?? ""
+        let a = tailwind.value_to_css(tailwind.parse_value(t))
+        let b = tailwind.value_to_css(fp_old_parse_value(t))
+        if a != b { let _ = dbg((t.clone(), a.clone(), b.clone())) }
+        assert a == b
+        assert fp_same(tailwind.parse_value(t), fp_old_parse_value(t))
+        assert tailwind.variables_in(t) == fp_old_vars(t)
+    }
+}
+
+priv fn fp_same(a: Vec<tailwind.Value>, z: Vec<tailwind.Value>) -> bool {
+    if a.len() != z.len() { return false }
+    for i in 0..a.len() {
+        let ok = match a[i] {
+            .Word { value } => z[i] is .Word { value: v } && v == value,
+            .Separator { value } => z[i] is .Separator { value: v } && v == value,
+            .Function { value, nodes } => z[i] is .Function { value: v, nodes: zn } && v == value && fp_same(nodes, zn),
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// `tailwind.escape` as it was: byte by byte.
+priv fn fp_old_escape(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = value.len()
+    if n == 1 && value.byte(0) == '-' { return "\\-" }
+    let first = if n > 0 { value.byte(0) } else { 0u8 }
+    for i in 0..n {
+        let c = value.byte(i)
+        if c == 0u8 { out.push_str("\u{FFFD}"); continue }
+        let digit = c >= '0' && c <= '9'
+        if (c >= 1u8 && c <= 31u8) || c == 127u8 || (i == 0 && digit) || (i == 1 && digit && first == '-') {
+            out.push_str("\\${fp_hex(c)} ")
+            continue
+        }
+        if c >= 128u8 || c == '-' || c == '_' || digit || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+            out.push_byte(c)
+            continue
+        }
+        out.push_byte('\\')
+        out.push_byte(c)
+    }
+    out.to_str() ?? ""
+}
+
+priv fn fp_hex(c: u8) -> str {
+    let digits = "0123456789abcdef"
+    let hi = (c >> 4u8).to_u64()
+    let lo = (c & 15u8).to_u64()
+    if hi == 0 { digits[lo..lo + 1].clone() } else { "${digits[hi..hi + 1]}${digits[lo..lo + 1]}" }
+}
+
+test "escape as before, random" {
+    let alphabet = "a-1_:/\u{0}\u{1}\u{7f}Zé. 9"
+    let seed: u64 = 31
+    for _ in 0..40000 {
+        let s = std.bytes.Bytes.new()
+        seed = fp_next(seed)
+        let len = (seed >> 40) % 10
+        for _ in 0..len {
+            seed = fp_next(seed)
+            s.push_byte(alphabet.byte((seed >> 33) % alphabet.len()))
+        }
+        let t = s.to_str() ?? "x"
+        assert tailwind.escape(t) == fp_old_escape(t)
+    }
+}
+
+/// `c.build(classes)` without the liveness `c` worked out: each theme variable's dependents
+/// followed on the build.
+priv fn fp_build_slow(c: tailwind.Compiler, classes: Vec<str>) -> str {
+    let (utilities, _) = tailwind.compile_candidates(classes, c.ds)
+    let usage = c.usage.clone()
+    tailwind.add_usage(utilities, mut usage)
+    let filled = insert_utilities(c.ast, utilities, tailwind.Liveness {}, usage, false)
+    let header = tailwind.Node.Comment { value: "! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com " }
+    let doc: Vec<tailwind.Node> = [header]
+    for n in tailwind.optimize(filled, c.ds.theme, move usage, tailwind.Polyfills {}) { doc.push(n.clone()) }
+    tailwind.to_css(doc)
+}
+
+test "liveness: the same build" {
+    let sheets: Vec<str> = [
+        tailwind.default_css(),
+        // dependents in chains, in a cycle, and a diamond, which Tailwind's walk counts as used
+        "@import \"tailwindcss/utilities.css\";\n@theme { --color-a: var(--color-b); --color-b: var(--color-c); --color-c: red; --color-d: var(--color-e); --color-e: var(--color-d); --color-f: var(--color-g) var(--color-h); --color-g: var(--color-i); --color-h: var(--color-i); --color-i: blue; --color-j: initial; --animate-x: x 1s; --spacing: 4px; }\n@theme static { --color-s: var(--color-t); --color-t: green; }\n@keyframes x { to { opacity: 0 } }",
+        "@import \"tailwindcss\" prefix(tw);",
+    ]
+    let class_sets: Vec<Vec<str>> = [
+        [],
+        ["flex"],
+        ["bg-red-500", "hover:bg-blue-600/80", "shadow-lg", "animate-spin", "font-sans", "p-4"],
+        ["bg-a", "bg-c", "text-d", "bg-f", "bg-i", "animate-x", "bg-j", "p-2"],
+        ["tw:bg-red-500", "tw:p-4", "tw:font-mono"],
+    ]
+    for css in sheets {
+        let c = tailwind.compiler(css)
+        assert c.error.is_none()
+        for classes in class_sets { assert c.build(classes) == fp_build_slow(c, classes) }
+    }
+}

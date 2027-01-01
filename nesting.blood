@@ -174,7 +174,7 @@ priv fn nst_visit_rule(mut st: Nst, selector: str, children: Vec<tailwind.Node>)
         }
         let last = st.selectors[st.selectors.len() - 1].selector.clone()
         let selectors: Vec<str> = [nst_substitute(s, last) for s in tailwind.segment(selector, ',')]
-        let lives: Vec<str> = [s.clone() for s in selectors if !nst_can_never_match(tailwind.parse_selector(s))]
+        let lives: Vec<str> = [s.clone() for s in selectors if !nst_never_matches(s)]
         if lives.is_empty() {
             // None of the selectors can match anything, e.g. a utility with a nested `& > *` rule
             // used with the `selection:` variant: `.selection\:utility::selection > *`. Its
@@ -274,7 +274,7 @@ priv fn nst_visit_at_rule(mut st: Nst, node: tailwind.Node, name: str, params: s
             // in scope. It can still be live when the parent is only part of it: `:is(&, .fallback)`.
             if consumed_parent && nst_top_dead(st) {
                 if scope_start is .Some(start) {
-                    if nst_can_never_match(tailwind.parse_selector(start)) { return }
+                    if nst_never_matches(start) { return }
                 }
             }
             // Once the parent is in the `<scope-start>`, the rules in the scope are relative to the
@@ -530,6 +530,15 @@ priv fn nst_is_standard_pseudo_element(node: tailwind.SelectorNode) -> bool {
         "::view-transition", "::view-transition-group", "::view-transition-group-children",
         "::view-transition-image-pair", "::view-transition-new", "::view-transition-old",
     ])
+}
+
+/// `nst_can_never_match` of `selector` parsed. Only a combinator after a pseudo-element makes a
+/// selector dead, and combinators are only parsed from these characters: without them it needn't
+/// be parsed.
+priv fn nst_never_matches(selector: str) -> bool {
+    let b: [u8] = selector
+    let combinator = for c in b { if c == '>' || c == ' ' || c == '+' || c == '~' || c == '\n' || c == '\t' { break true } } else { false }
+    combinator && nst_can_never_match(tailwind.parse_selector(selector))
 }
 
 /// Whether the selector can never match anything: a pseudo-element can only be followed by

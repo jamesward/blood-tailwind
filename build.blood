@@ -16,6 +16,8 @@ pub struct tailwind.Compiler {
     pub plain: Option<str> = .None
     /// Why the stylesheet didn't read, when `tailwind.compiler` read it.
     pub error: Option<str> = .None
+    /// When each theme variable is used, for `optimize_with`.
+    pub live: tailwind.Liveness = tailwind.Liveness {}
 }
 
 /// The default stylesheet: Tailwind's theme and utilities, without its preflight.
@@ -82,7 +84,8 @@ pub fn tailwind.Compiler.new(css: str) -> tailwind.Compiler fails { tailwind.Bad
     let usage = tailwind.Usage {}
     tailwind.add_usage(filled, mut usage)
     let inline = [c.clone() for c in r.inline if !r.ignored.contains(c)]
-    tailwind.Compiler { ds: move ds, ast: filled, usage, inline }
+    let live = tailwind.liveness(ds.theme, usage, filled)
+    tailwind.Compiler { ds: move ds, ast: filled, usage, inline, live }
 }
 
 priv fn invalid_utility_name(params: str) -> str {
@@ -463,8 +466,23 @@ pub fn tailwind.Compiler.build_with(c: tailwind.Compiler, classes: Vec<str>, out
         c.build_nodes(classes)
     }
     if c.plain.is_some() && !output.browsers && !output.minify { return c.plain.clone() ?? "" }
+    write_output(nodes, output)
+}
+
+priv fn write_output(move nodes: Vec<tailwind.Node>, output: tailwind.Output) -> str {
     let done = if output.browsers { tailwind.for_browsers(nodes) } else { nodes }
     if output.minify { tailwind.to_css_min(done) } else { tailwind.to_css(done) }
+}
+
+/// `build_with`, and those of `classes` the design system doesn't have: what
+/// `tailwind.compile_candidates(classes, c.ds)` gives second, from the same compiling.
+pub fn tailwind.Compiler.build_checked(c: tailwind.Compiler, classes: Vec<str>, output: tailwind.Output) -> (str, Vec<str>) {
+    if c.plain.is_some() {
+        let (_, invalid) = tailwind.compile_candidates(classes, c.ds)
+        return (c.build_with(classes, output), invalid)
+    }
+    let (nodes, invalid) = c.build_nodes_checked(classes)
+    (write_output(nodes, output), invalid)
 }
 
 /// `build`, for the browsers Tailwind supports, as Tailwind's CLI writes it: nesting flat, range
@@ -475,17 +493,25 @@ pub fn tailwind.Compiler.build_for_browsers(c: tailwind.Compiler, classes: Vec<s
 
 /// The stylesheet `build` writes, as nodes.
 pub fn tailwind.Compiler.build_nodes(c: tailwind.Compiler, classes: Vec<str>) -> Vec<tailwind.Node> {
+    let (nodes, _) = c.build_nodes_checked(classes)
+    nodes
+}
+
+/// `build_nodes`, and those of `classes` the design system doesn't have.
+priv fn tailwind.Compiler.build_nodes_checked(c: tailwind.Compiler, classes: Vec<str>) -> (Vec<tailwind.Node>, Vec<str>) {
     let all = c.inline.clone()
     for k in classes { if !all.contains(k) && !c.ds.ignored.contains(k) { all.push(k.clone()) } }
-    let (utilities, _) = tailwind.compile_candidates(all, c.ds)
+    let (utilities, not_classes) = tailwind.compile_candidates(all, c.ds)
+    // whether a class is one doesn't depend on the others; an ignored one isn't
+    let invalid = [k.clone() for k in classes if c.ds.ignored.contains(k) || not_classes.contains(k)]
     let usage = c.usage.clone()
     tailwind.add_usage(utilities, mut usage)
-    let filled = insert_utilities(c.ast, utilities)
-    let lowered = tailwind.optimize(filled, c.ds.theme, move usage, tailwind.Polyfills {})
+    let filled = insert_utilities(c.ast, utilities, c.live, usage, false)
+    let lowered = tailwind.optimize_with(filled, c.ds.theme, move usage, tailwind.Polyfills {}, c.live)
     let header = tailwind.Node.Comment { value: "! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com " }
     let doc: Vec<tailwind.Node> = [header]
-    for n in lowered { doc.push(n.clone()) }
-    doc
+    for n in move lowered { doc.push(move n) }
+    (doc, invalid)
 }
 
 priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
@@ -517,7 +543,9 @@ priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: ta
     out
 }
 
-priv fn insert_utilities(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+/// `nodes` with `utilities` where `@tailwind utilities` is, and the theme's rule without the
+/// variables `usage` doesn't use (`tailwind.live_theme_rule`), which `optimize` would drop.
+priv fn insert_utilities(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, live: tailwind.Liveness, usage: tailwind.Usage, in_keyframes: bool) -> Vec<tailwind.Node> {
     let out: Vec<tailwind.Node> = []
     for n in nodes {
         match n {
@@ -526,9 +554,15 @@ priv fn insert_utilities(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node
                     for u in utilities { out.push(u.clone()) }
                     continue
                 }
-                out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: insert_utilities(children, utilities) })
+                out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: insert_utilities(children, utilities, live, usage, in_keyframes || name == "@keyframes") })
             },
-            .Rule { selector, nodes: children } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: insert_utilities(children, utilities) }),
+            .Rule { selector, nodes: children } => {
+                if !in_keyframes && tailwind.live_theme_rule(live, children, usage) is .Some(kept) {
+                    out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: kept })
+                    continue
+                }
+                out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: insert_utilities(children, utilities, live, usage, in_keyframes) })
+            },
             other => out.push(other.clone()),
         }
     }
@@ -553,7 +587,7 @@ pub fn tailwind.Compiler.class_nodes(c: tailwind.Compiler, class: str) -> Option
     let (utilities, invalid) = tailwind.compile_candidates([class.clone()], c.ds)
     if !invalid.is_empty() { return .None }
     let usage = tailwind.Usage {}
-    let nodes = tailwind.optimize(utilities, c.ds.theme, move usage, tailwind.Polyfills { at_property: false, color_mix: false })
+    let nodes = tailwind.optimize_with(utilities, c.ds.theme, move usage, tailwind.Polyfills { at_property: false, color_mix: false }, c.live)
     if nodes.is_empty() { return .None }
     .Some(nodes)
 }

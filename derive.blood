@@ -85,7 +85,6 @@ pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compi
     let attrs = std.meta.def_attrs(s, s.target)
     let classes = tailwind.split_classes(std.meta.attr_str(attrs, "class", "")?)
     let minify = std.meta.attr_bool(attrs, "minify")?
-    check_classes(classes, compiler, "")?
     let all = classes.clone()
     // an enum's variants: each with its own classes
     let info = std.meta.def_info(s, s.target)
@@ -93,7 +92,6 @@ pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compi
     if info.shape is .Enum { variants: vs, .. } {
         for v in vs {
             let own = tailwind.split_classes(std.meta.attr_str(v.attrs, "class", "")?)
-            check_classes(own, compiler, v.name)?
             for c in own { if !all.contains(c) { all.push(c.clone()) } }
             variants.push((v.name.clone(), own))
         }
@@ -103,7 +101,12 @@ pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compi
     if info.shape is .Enum { variants: vs, .. } {
         for v in vs { for f in v.fields { held_classes(s, f.ty, mut all, mut seen, 0)? } }
     }
-    let css = compiler.build_with(all, tailwind.Output { minify })
+    let (css, invalid) = compiler.build_checked(all, tailwind.Output { minify })
+    // which class isn't one, and on which variant, once one isn't: the classes compile once
+    if !invalid.is_empty() {
+        check_classes(classes, compiler, "")?
+        for (name, own) in variants { check_classes(own, compiler, name)? }
+    }
     let b = std.meta.builder(s)
     let type_classes = std.text.join(classes, " ")
     let cl = std.meta.str_lit(mut b, type_classes)
