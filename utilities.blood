@@ -6,27 +6,8 @@ namespace tailwind
 /// A number written as JavaScript writes it, times 100: `0.5` is `50`, `.25` is `25`. `.None`
 /// when `s` isn't a plain decimal.
 priv fn times_hundred(s: str) -> Option<str> {
-    let t = s.trim()
-    if t.is_empty() { return .None }
-    let neg = t.starts_with("-")
-    let body = if neg || t.starts_with("+") { t[1..t.len()].clone() } else { t.clone() }
-    let dot = body.find(".") catch { NotFound {} => body.len() }
-    let whole = body[0..dot].clone()
-    let frac = if dot < body.len() { body[dot + 1..body.len()].clone() } else { "" }
-    if whole.is_empty() && frac.is_empty() { return .None }
-    for i in 0..whole.len() { let c = whole.byte(i); if c < '0' || c > '9' { return .None } }
-    for i in 0..frac.len() { let c = frac.byte(i); if c < '0' || c > '9' { return .None } }
-    while frac.len() < 2 { frac.push("0") }
-    let digits = "${whole}${frac[0..2]}"
-    let rest = frac[2..frac.len()].clone()
-    // trim leading zeros of the whole part and trailing zeros of the fraction
-    let start: u64 = 0
-    while start + 1 < digits.len() && digits.byte(start) == '0' { start += 1 }
-    let int_part = digits[start..digits.len()].clone()
-    let end = rest.len()
-    while end > 0 && rest.byte(end - 1) == '0' { end -= 1 }
-    let out = if end == 0 { int_part } else { "${int_part}.${rest[0..end]}" }
-    if neg && out != "0" { .Some("-${out}") } else { .Some(out) }
+    let .Some(n) = tailwind.js_number(s) else { return .None }
+    .Some(tailwind.js_number_text(n * 100.0))
 }
 
 /// `value` at opacity `alpha`, by `color-mix`.

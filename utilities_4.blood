@@ -436,26 +436,7 @@ priv fn u4_font_stretch(value: str) -> Option<str> {
     .Some(value.clone())
 }
 
-/// `s` as JavaScript's `Number(s)` reads it, `.None` for `NaN`: `''` is 0, and `0x`, `0o` and `0b`
-/// prefix hexadecimal, octal and binary whole numbers.
-priv fn u4_js_number(s: str) -> Option<f64> {
-    if s.is_empty() { return .Some(0.0) }
-    let radix: u64 = if s.starts_with("0x") || s.starts_with("0X") { 16 } else if s.starts_with("0o") || s.starts_with("0O") { 8 } else if s.starts_with("0b") || s.starts_with("0B") { 2 } else { 0 }
-    if radix == 0 {
-        let n = std.num.parse_f64(s) catch { Malformed {} => return .None }
-        if n.is_nan() { return .None }
-        return .Some(n)
-    }
-    if s.len() == 2 { return .None }
-    let n: f64 = 0.0
-    for i in 2..s.len() {
-        let c = s.byte(i)
-        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { 99 }
-        if d >= radix { return .None }
-        n = n * radix.to_f64() + d.to_f64()
-    }
-    .Some(n)
-}
+priv fn u4_js_number(s: str) -> Option<f64> { tailwind.js_number(s) }
 
 priv fn u4_decoration(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
     let .Some(v) = value else { return .Skip }

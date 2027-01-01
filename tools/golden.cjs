@@ -111,6 +111,7 @@ function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) 
     ['prefix: utilities, variants and the theme', 'tw:flex tw:hover:bg-red-500 tw:md:p-4 tw:group-hover:underline tw:peer-focus/x:flex tw:shadow-lg tw:animate-spin flex tw:bg-brand', '@import "tailwindcss/theme.css" layer(theme) prefix(tw); @import "tailwindcss/utilities.css" layer(utilities); @theme { --color-brand: #123456; }'],
     ['prefix: @apply and CSS functions', 'tw:p-2', '@import "tailwindcss/theme.css" layer(theme) prefix(tw); @import "tailwindcss/utilities.css" layer(utilities); .a { @apply tw:p-4 tw:hover:text-red-500; color: --theme(--color-blue-500); }'],
     ['prefix: @theme prefix() and static', 'tw:text-red-500', '@theme static prefix(tw) { --color-red-500: red; --color-blue-500: blue; } @tailwind utilities;'],
+    ['opacities as JavaScript multiplies them', 'bg-red-500/[0.07] bg-red-500/[.33] text-blue-500/[0.29] bg-white/[0.57] shadow-lg/[0.07]'],
     ['layers and user CSS', 'flex', '+@layer components { .card { padding: 1rem; } } @layer base { h1 { font-size: 2rem; } }'],
   ]
   let b = ''
