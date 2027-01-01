@@ -1,0 +1,32 @@
+namespace tailwind
+
+test "minify: small, and the same stylesheet" {
+    let nodes = tailwind.parse_css("""
+        /*! license */
+        /* gone */
+        @layer theme, base;
+        .a > .b,  .c ~ .d { color: red; margin: calc(var(--x) * 2) !important }
+        @media (hover: hover) and (min-width: 48rem) { .e:is(.f, .g) { content: "a  b" } }
+        @supports (color: color-mix(in lab, red, red)) { .h { x: y } }
+        .i { a: b; .j { c: d } }
+        """)?
+    assert tailwind.to_css_min(nodes) == "/*! license */@layer theme,base;.a>.b,.c~.d{color:red;margin:calc(var(--x) * 2)!important}@media (hover:hover) and (min-width:48rem){.e:is(.f,.g){content:\"a  b\"}}@supports (color:color-mix(in lab,red,red)){.h{x:y}}.i{a:b;.j{c:d}}"
+}
+
+test "minify: each golden build reads back as what it was, and is smaller" {
+    provide { std.sys.Host } {
+        let builds = entries(std.sys.Fs.read_text("fixtures/builds.txt")?)
+        let bad: Vec<str> = []
+        for g in builds {
+            let compiler = match g.input { .None => tailwind.DEFAULT, .Some(input) => tailwind.compiler(input) }
+            let classes = tailwind.split_classes(g.classes)
+            let full = compiler.build_with(classes, tailwind.Output {})
+            let small = compiler.build_with(classes, tailwind.Output { minify: true })
+            let a = tailwind.parse_css(full) catch { tailwind.BadCss { .. } => [] }
+            let b = tailwind.parse_css(small) catch { tailwind.BadCss { .. } => [] }
+            if br_sig_text(a) != br_sig_text(b) || (small.len() >= full.len() && full.len() > 100) { bad.push(g.name.clone()) }
+        }
+        let _ = dbg(bad.clone())
+        assert bad.is_empty()
+    }
+}

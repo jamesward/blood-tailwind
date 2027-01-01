@@ -45,6 +45,33 @@ pub struct Page { card: Card }
 let css = Page.css()        // `flex`, `gap-4`, and Card's classes
 ```
 
+## Variants of a component
+
+On an enum, each variant can have classes of its own, checked like the type's. `v.classes()` is
+the type's classes then its variant's, and `css()` has every variant's:
+
+```blood
+@derive(Copy, tailwind.Classes)
+@tailwind.Classes(class: "rounded-lg px-4 py-2")
+pub enum Button {
+    @tailwind.Classes(class: "bg-blue-500 hover:bg-blue-600 text-white")
+    Primary,
+    @tailwind.Classes(class: "bg-gray-200")
+    Secondary,
+}
+
+let classes = Button.Primary.classes()  // "rounded-lg px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white"
+```
+
+## Serving it
+
+`css()` is a string made when the program compiles, so a server serves it as it is. `css_hash()`
+is 16 hex digits of its BLAKE3, made then too: put it in the stylesheet's path
+(`/app-${Page.css_hash()}.css`) and serve it with `Cache-Control: public, max-age=31536000,
+immutable`, since a new CSS is a new path. `@tailwind.Classes(class: "…", minify: true)` makes
+`css()` small: no whitespace or comments but license ones (`tailwind.to_css_min`). Values are kept
+as they're written: gzip takes most of what rewriting them would.
+
 ## Your own stylesheet
 
 `tailwind.Classes` uses Tailwind's default theme. For your own (`@theme`, `@utility`,
@@ -91,7 +118,8 @@ don't change what a browser does; the port doesn't.
 ## At run time
 
 `tailwind.Compiler.new(css)` reads a stylesheet, and `.build_for_browsers(classes)` gives its CSS
-by the same code: `tailwind.DEFAULT.build_for_browsers(["p-4", "hover:flex"])`. `.build(classes)`
+by the same code: `tailwind.DEFAULT.build_for_browsers(["p-4", "hover:flex"])`.
+`.build_with(classes, tailwind.Output { minify: true })` minifies it. `.build(classes)`
 is the compiler's CSS alone, before Lightning CSS, byte for byte what Tailwind's compiler writes.
 
 ## What's supported

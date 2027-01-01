@@ -8,20 +8,28 @@
 /// doesn't have doesn't compile.
 namespace tailwind
 
-/// What `@tailwind.Classes(...)` carries.
+/// What `@tailwind.Classes(...)` carries, on a type or on an enum's variant.
 pub struct tailwind.ClassesAttrs {
     /// The classes, whitespace-separated.
     pub class: str = ""
+    /// Whether `css()` is minified (`tailwind.to_css_min`).
+    pub minify: bool = false
 }
 
 /// Classes checked when compiled.
 @deriver(tailwind.derive_classes, attrs: tailwind.ClassesAttrs)
 pub trait tailwind.Classes {
-    /// The classes, a space between each.
+    /// The type's classes, a space between each: an enum's on the enum itself, not its variants'.
     fn class() -> str
+    /// The classes of value `v`: the type's, then, for an enum, those of `v`'s variant.
+    fn classes(v: Self) -> str
     /// The stylesheet for the classes, for browsers: Tailwind's theme variables they use, and their
-    /// utilities, as Tailwind's CLI writes them (`tailwind.Compiler.build_for_browsers`).
+    /// utilities, as Tailwind's CLI writes them (`tailwind.Compiler.build_for_browsers`). An enum's
+    /// has every variant's classes; a type's, those of the types its fields hold.
     fn css() -> str
+    /// A hash of `css()`, 16 hex digits: for a file name that changes when the CSS does, so it can
+    /// be served with `Cache-Control: immutable` (`/app-${Page.css_hash()}.css`).
+    fn css_hash() -> str
 }
 
 /// The classes of `text`.
@@ -74,23 +82,72 @@ pub fn tailwind.derive_classes(s: std.meta.Schema) -> std.meta.DerivePlan fails 
 /// of the components it holds.
 pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compiler) -> std.meta.DerivePlan fails { std.meta.Refused } {
     if compiler.error is .Some(e) { fail std.meta.Refused { field: "", reason: "tailwind: ${e}" } }
-    let text = std.meta.attr_str(std.meta.def_attrs(s, s.target), "class", "")?
-    let classes = tailwind.split_classes(text)
-    let (_, invalid) = tailwind.compile_candidates(classes, compiler.ds)
-    if !invalid.is_empty() {
-        fail std.meta.Refused { field: "", reason: tailwind.why_not(invalid[0], compiler.ds) }
-    }
+    let attrs = std.meta.def_attrs(s, s.target)
+    let classes = tailwind.split_classes(std.meta.attr_str(attrs, "class", "")?)
+    let minify = std.meta.attr_bool(attrs, "minify")?
+    check_classes(classes, compiler, "")?
     let all = classes.clone()
+    // an enum's variants: each with its own classes
+    let info = std.meta.def_info(s, s.target)
+    let variants: Vec<(str, Vec<str>)> = []
+    if info.shape is .Enum { variants: vs, .. } {
+        for v in vs {
+            let own = tailwind.split_classes(std.meta.attr_str(v.attrs, "class", "")?)
+            check_classes(own, compiler, v.name)?
+            for c in own { if !all.contains(c) { all.push(c.clone()) } }
+            variants.push((v.name.clone(), own))
+        }
+    }
     let seen: Vec<u64> = [s.target.id]
     for f in std.meta.Schema.fields(s) { held_classes(s, f.ty, mut all, mut seen, 0)? }
-    let css = compiler.build_for_browsers(all)
+    if info.shape is .Enum { variants: vs, .. } {
+        for v in vs { for f in v.fields { held_classes(s, f.ty, mut all, mut seen, 0)? } }
+    }
+    let css = compiler.build_with(all, tailwind.Output { minify })
     let b = std.meta.builder(s)
-    let cl = std.meta.str_lit(mut b, std.text.join(classes, " "))
+    let type_classes = std.text.join(classes, " ")
+    let cl = std.meta.str_lit(mut b, type_classes)
     let cs = std.meta.str_lit(mut b, css)
+    let hash = std.meta.str_lit(mut b, tailwind.css_hash(css))
+    let of_value = if variants.is_empty() {
+        std.meta.str_lit(mut b, type_classes)
+    } else {
+        let arms: Vec<std.meta.MatchArm> = []
+        for (name, own) in variants {
+            let words = classes.clone()
+            for c in own { if !words.contains(c) { words.push(c.clone()) } }
+            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: name.clone(), fields: [] })
+            let body = std.meta.str_lit(mut b, std.text.join(words, " "))
+            arms.push(std.meta.arm(mut b, pat, body))
+        }
+        let v = std.meta.param(mut b, 0)
+        std.meta.match_expr(mut b, v, arms)
+    }
     std.meta.emit(b, [
         std.meta.ImplFn { name: "class", overflow: .Default, body: cl },
+        std.meta.ImplFn { name: "classes", overflow: .Default, body: of_value },
         std.meta.ImplFn { name: "css", overflow: .Default, body: cs },
+        std.meta.ImplFn { name: "css_hash", overflow: .Default, body: hash },
     ])
+}
+
+/// Fails the derive when one of `classes` isn't a class, saying why (and on which variant).
+priv fn check_classes(classes: Vec<str>, compiler: tailwind.Compiler, variant: str) fails { std.meta.Refused } {
+    let (_, invalid) = tailwind.compile_candidates(classes, compiler.ds)
+    if invalid.is_empty() { return }
+    fail std.meta.Refused { field: variant.clone(), reason: tailwind.why_not(invalid[0], compiler.ds) }
+}
+
+/// A hash of `css`: the first 16 hex digits of its BLAKE3.
+pub fn tailwind.css_hash(css: str) -> str {
+    let digest = std.hash.blake3(std.bytes.of_str(css))
+    let out = std.bytes.Bytes.new()
+    for i in 0..8 {
+        let byte = digest[i]
+        out.push_byte(std.enc.hex_digit_lower((byte >> 4u8).to_u64()))
+        out.push_byte(std.enc.hex_digit_lower((byte & 15u8).to_u64()))
+    }
+    out.to_str() ?? ""
 }
 
 /// `all` with the classes of type `ty` and of the types it holds (in `Vec`, `Option`, …, and

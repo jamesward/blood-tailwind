@@ -445,14 +445,32 @@ pub fn tailwind.Compiler.build(c: tailwind.Compiler, classes: Vec<str>) -> str {
     tailwind.to_css(c.build_nodes(classes))
 }
 
+/// How a stylesheet is written.
+@derive(Copy)
+pub struct tailwind.Output {
+    /// For the browsers Tailwind supports, as Tailwind's CLI writes it (`tailwind.for_browsers`);
+    /// else the compiler's CSS alone.
+    pub browsers: bool = true
+    /// Small: `tailwind.to_css_min`.
+    pub minify: bool = false
+}
+
+/// The stylesheet with the CSS of `classes`, written as `output` says.
+pub fn tailwind.Compiler.build_with(c: tailwind.Compiler, classes: Vec<str>, output: tailwind.Output) -> str {
+    let nodes = if c.plain is .Some(css) {
+        tailwind.parse_css(css) catch { tailwind.BadCss { .. } => return css.clone() }
+    } else {
+        c.build_nodes(classes)
+    }
+    if c.plain.is_some() && !output.browsers && !output.minify { return c.plain.clone() ?? "" }
+    let done = if output.browsers { tailwind.for_browsers(nodes) } else { nodes }
+    if output.minify { tailwind.to_css_min(done) } else { tailwind.to_css(done) }
+}
+
 /// `build`, for the browsers Tailwind supports, as Tailwind's CLI writes it: nesting flat, range
 /// queries as `min-width`, the `-webkit-` prefixes they need (`tailwind.for_browsers`).
 pub fn tailwind.Compiler.build_for_browsers(c: tailwind.Compiler, classes: Vec<str>) -> str {
-    if c.plain is .Some(css) {
-        let parsed = tailwind.parse_css(css) catch { tailwind.BadCss { .. } => return css.clone() }
-        return tailwind.to_css(tailwind.for_browsers(parsed))
-    }
-    tailwind.to_css(tailwind.for_browsers(c.build_nodes(classes)))
+    c.build_with(classes, tailwind.Output {})
 }
 
 /// The stylesheet `build` writes, as nodes.

@@ -12,3 +12,34 @@ test "classes: checked and compiled when the program is" {
     // for browsers: range queries as `min-width`
     assert css.contains("@media (min-width: 48rem) {\n    .md\\:p-8 {")
 }
+
+@derive(Copy, tailwind.Classes)
+@tailwind.Classes(class: "rounded-lg px-4 py-2")
+pub enum tailwind.TestButton {
+    @tailwind.Classes(class: "bg-blue-500 hover:bg-blue-600 text-white")
+    Primary,
+    @tailwind.Classes(class: "bg-gray-200")
+    Secondary,
+    Plain,
+}
+
+test "classes: an enum's variants, each checked, and all in its CSS" {
+    assert tailwind.TestButton.class() == "rounded-lg px-4 py-2"
+    assert tailwind.TestButton.Primary.classes() == "rounded-lg px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white"
+    assert tailwind.TestButton.Secondary.classes() == "rounded-lg px-4 py-2 bg-gray-200"
+    assert tailwind.TestButton.Plain.classes() == "rounded-lg px-4 py-2"
+    let css = tailwind.TestButton.css()
+    assert css.contains(".bg-blue-500 {") && css.contains(".bg-gray-200 {") && css.contains(".rounded-lg {")
+}
+
+@derive(Copy, tailwind.Classes)
+@tailwind.Classes(class: "flex p-4", minify: true)
+pub struct tailwind.TestSmall {}
+
+test "classes: minified CSS, and its hash" {
+    let css = tailwind.TestSmall.css()
+    assert css.contains(".flex{display:flex}") && !css.contains("\n")
+    assert tailwind.TestSmall.css_hash() == tailwind.css_hash(css)
+    assert tailwind.TestSmall.css_hash().len() == 16
+    assert tailwind.TestCard.css_hash() != tailwind.TestSmall.css_hash()
+}

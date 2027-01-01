@@ -1,0 +1,136 @@
+/// CSS written small: what Tailwind's `--minify` does that's safe without reading values. No
+/// whitespace between rules and declarations, none around `{`, `}`, `;`, `:`, the `,` of selector
+/// lists and the `>`, `+` and `~` of selectors, no `;` before a `}`, and comments gone but license
+/// ones (`/*! … */`). Values are written as they are: rewriting them (colors as hex, `0.25rem` as
+/// `.25rem`) needs Lightning CSS's model of every property, and saves little after gzip.
+namespace tailwind
+
+/// `nodes` as minified CSS.
+pub fn tailwind.to_css_min(nodes: Vec<tailwind.Node>) -> str {
+    let out = ""
+    min_nodes(mut out, nodes)
+    out
+}
+
+priv fn min_nodes(mut out: str, nodes: Vec<tailwind.Node>) {
+    let first = true
+    for n in nodes {
+        match n {
+            .Decl { property, value, important } => {
+                if !first { out.push(";") }
+                out.push("${property}:${value.trim()}")
+                if important { out.push("!important") }
+            },
+            .Rule { selector, nodes: kids } => {
+                if !first && min_after_decl(out) { out.push(";") }
+                out.push(tailwind.min_selector(selector))
+                out.push("{")
+                min_nodes(mut out, kids)
+                out.push("}")
+            },
+            .AtRule { name, params, nodes: kids } => {
+                if !first && min_after_decl(out) { out.push(";") }
+                out.push(name)
+                let p = min_params(params)
+                if !p.is_empty() {
+                    // `@media(…)` reads as a function to some parsers: keep the space before `(`
+                    out.push(" ")
+                    out.push(p)
+                }
+                if kids.is_empty() { out.push(";"); first = false; continue }
+                out.push("{")
+                min_nodes(mut out, kids)
+                out.push("}")
+            },
+            .Comment { value } => {
+                if !value.starts_with("!") { continue }
+                if !first && min_after_decl(out) { out.push(";") }
+                out.push("/*${value}*/")
+            },
+            .AtRoot { nodes: kids } => { min_nodes(mut out, kids); },
+            .Context { nodes: kids, .. } => { min_nodes(mut out, kids); },
+        }
+        first = false
+    }
+}
+
+/// Whether `out` ends with a declaration, which a `;` must end before a rule follows it.
+priv fn min_after_decl(out: str) -> bool {
+    if out.is_empty() { return false }
+    let c = out.byte(out.len() - 1)
+    c != '{' && c != '}' && c != ';' && c != '/'
+}
+
+/// Runs of whitespace in `s` as one space, outside strings; none at the ends.
+priv fn min_collapse(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let space = false
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\'' {
+            if space && out.len() > 0 { out.push_byte(' ') }
+            space = false
+            let j = i + 1
+            while j < s.len() && s.byte(j) != c { if s.byte(j) == '\\' { j += 1 }; j += 1 }
+            let end = std.num.min(j + 1, s.len())
+            out.push_str(s[i..end])
+            i = end
+            continue
+        }
+        if c == '\\' && i + 1 < s.len() {
+            if space && out.len() > 0 { out.push_byte(' ') }
+            space = false
+            out.push_byte(c)
+            out.push_byte(s.byte(i + 1))
+            i += 2
+            continue
+        }
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { space = true; i += 1; continue }
+        if space && out.len() > 0 { out.push_byte(' ') }
+        space = false
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// `s` without the spaces before each of `before` and after each of `after`, outside strings and
+/// escapes.
+priv fn min_tight(s: str, before: str, after: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if c == '"' || c == '\'' {
+            let j = i + 1
+            while j < n && s.byte(j) != c { if s.byte(j) == '\\' { j += 1 }; j += 1 }
+            let end = std.num.min(j + 1, n)
+            out.push_str(s[i..end])
+            i = end
+            continue
+        }
+        if c == '\\' && i + 1 < n { out.push_byte(c); out.push_byte(s.byte(i + 1)); i += 2; continue }
+        if c == ' ' {
+            let next = if i + 1 < n { s.byte(i + 1) } else { 0u8 }
+            let prev = if out.len() > 0 { out.view_of()[out.len() - 1] } else { 0u8 }
+            if min_is_mark(next, before) || min_is_mark(prev, after) { i += 1; continue }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn min_is_mark(c: u8, marks: str) -> bool {
+    for i in 0..marks.len() { if marks.byte(i) == c { return true } }
+    false
+}
+
+/// A selector written small: `a > b, c` is `a>b,c`.
+pub fn tailwind.min_selector(s: str) -> str { min_tight(min_collapse(s), ",>+~)", ",>+~(") }
+
+/// At-rule params written small: whitespace collapsed, none after `(`, `,` and `:`, nor before `)`,
+/// `,` and `:`. A space before `(` stays: `and(` would read as a function.
+priv fn min_params(s: str) -> str { min_tight(min_collapse(s), ",:)", ",:(") }
