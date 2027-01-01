@@ -5,6 +5,17 @@ Tailwind's compiler ported to Blood, so classes are checked and their CSS is gen
 program compiles. No Node and no Tailwind CLI. The CSS is a string that a Blood server can serve.
 
 Every utility and variant of Tailwind 4.3.5 is ported, and gives Tailwind's CSS byte for byte.
+Package and namespace `tailwind`.
+
+## Adding it
+
+```blood
+deps: [
+    Dep { name: "tailwind", source: .Git { url: "https://github.com/jamesward/blood-tailwind", branch: "main" } }
+]
+```
+
+Then run `blood pkg lock`.
 
 ## Classes on a type
 
