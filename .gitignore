@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-/blood_tailwind
+/tailwind
 
 # IDE
 .idea/
