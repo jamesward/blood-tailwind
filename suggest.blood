@@ -36,6 +36,18 @@ priv fn why_not_parts(class: str, ds: tailwind.DesignSystem) -> (str, Vec<str>) 
     }
     let raw = parts[parts.len() - 1].clone()
     if raw.is_empty() { return ("the utility is empty", []) }
+    // the utility is one, and the variants are: one of them doesn't apply to it
+    let pre = if ds.theme.prefix is .Some(p) { "${p}:" } else { "" }
+    let (alone, _) = tailwind.compile_candidates(["${pre}${raw}"], ds)
+    if !alone.is_empty() && parts.len() > 1 {
+        let i = parts.len() - 1
+        while i > 0 {
+            i -= 1
+            let tail = std.text.join(parts.slice(i, parts.len()), ":")
+            let (nodes, _) = tailwind.compile_candidates(["${pre}${tail}"], ds)
+            if nodes.is_empty() { return ("the `${parts[i]}` variant makes no CSS of `${std.text.join(parts.slice(i + 1, parts.len()), ":")}`", []) }
+        }
+    }
     let bang_end = raw.ends_with("!")
     let bang_start = raw.starts_with("!")
     let whole = if bang_end { raw[0..raw.len() - 1].clone() } else if bang_start { raw[1..raw.len()].clone() } else { raw.clone() }

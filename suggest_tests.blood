@@ -16,3 +16,12 @@ test "suggest: with a theme prefix" {
     assert tailwind.why_not("tw:bg-red-955", c.ds).contains("(did you mean tw:bg-red-950")
     assert tailwind.why_not("tw:hovr:flex", c.ds) == "`tw:hovr:flex` isn't a Tailwind class: there's no variant `hovr` (did you mean tw:hover:flex?)"
 }
+
+test "suggest: a variant that doesn't apply to the utility" {
+    let ds = tailwind.DEFAULT.ds
+    // `*` can't be a variant of `group-hover`: its selector holds a pseudo-element
+    assert tailwind.why_not("group-hover:*:flex", ds) != ""
+    let c = tailwind.Compiler.new("${tailwind.default_css()}\n@custom-variant foo { @variant nope { @slot; } }")?
+    assert tailwind.why_not("foo:flex", c.ds) == "`foo:flex` isn't a Tailwind class: the `foo` variant makes no CSS of `flex`"
+    assert tailwind.why_not("md:foo:flex", c.ds) == "`md:foo:flex` isn't a Tailwind class: the `foo` variant makes no CSS of `flex`"
+}
