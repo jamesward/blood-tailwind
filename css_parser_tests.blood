@@ -1,0 +1,7 @@
+namespace tailwind
+
+test "css parser: rules, at-rules, custom properties and license comments" {
+    let css = tailwind.parse_css("/*! hi */ @layer theme, base;\n@theme default {\n  --font-sans:\n    a, \"b c\";\n  --x: 1px; }\n.a:hover { color: red !important; @media (width >= 40rem) { color: blue } }")?
+    let out = tailwind.to_css(css)
+    assert out == "/*! hi */\n@layer theme, base;\n@theme default {\n  --font-sans: a, \"b c\";\n  --x: 1px;\n}\n.a:hover {\n  color: red !important;\n  @media (width >= 40rem) {\n    color: blue;\n  }\n}\n"
+}

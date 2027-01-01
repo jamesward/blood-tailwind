@@ -1,0 +1,228 @@
+/// A design system (`design-system.ts`): a theme, and the utilities and variants it has.
+namespace tailwind
+
+@derive(Copy, Eq)
+pub enum tailwind.UtilityKind { Static, Functional }
+
+/// What compiling a utility gave: `Skip` (Tailwind's `undefined`) tries the next utility of the
+/// root; `Invalid` (`null`) makes no CSS, and stops a typed utility's fallbacks.
+pub enum tailwind.Compiled {
+    Skip,
+    Invalid,
+    Nodes { nodes: Vec<tailwind.Node> },
+}
+
+/// How a utility compiles: Tailwind's helpers (`staticUtility`, `functionalUtility`,
+/// `colorUtility`) as data, or a function of its own. A design system is data, so that it can be
+/// a `const`, read once when a program compiles: functions are named by enums, not pointed to.
+pub enum tailwind.Compile {
+    /// These nodes: `staticUtility`'s declarations, and the `@property` rules some add.
+    Static { nodes: Vec<tailwind.Node> },
+    /// `handle` of a fixed value: `p-px` is `padding: 1px`.
+    Fixed { value: str, handle: tailwind.Handle },
+    /// `functionalUtility`: a value from the theme, an arbitrary value or a bare one.
+    Functional { desc: tailwind.Functional, negative: bool },
+    /// `colorUtility`: a color, with an opacity modifier.
+    Color { theme_keys: Vec<str>, handle: tailwind.Handle },
+    /// A utility compiled by a function of its own: `utilities.functional('bg', candidate => …)`.
+    Custom { f: tailwind.UtilityFn },
+    /// A utility a stylesheet defines with `@utility`.
+    Css { utility: tailwind.CssUtility },
+}
+
+/// What a utility's value becomes: Tailwind's `handle` callbacks.
+pub enum tailwind.Handle {
+    /// `property: value` for each of `properties`, after `before`: most utilities.
+    Props { properties: Vec<str>, before: Vec<(str, str)> = [] },
+    /// A function of the value and its data type hint (`bg-[length:…]`).
+    Custom { f: tailwind.UtilityFn },
+}
+
+/// How a bare value (`4` in `p-4`) becomes a CSS value.
+pub enum tailwind.Bare {
+    None,
+    /// `--spacing(4)`, when the theme has `--spacing` and the value is a multiple of 0.25.
+    Spacing,
+    /// `--spacing(-4)`, likewise.
+    NegativeSpacing,
+    /// A function of the value: Tailwind's `handleBareValue`.
+    Custom { f: tailwind.UtilityFn },
+}
+
+/// A function of one of Tailwind's utilities, by name. Each part of `utilities.ts` is ported in a
+/// file of its own (`utilities_1.blood` …), with its own enum of the functions it needs: its
+/// `compile`, `handle` and `bare` functions take that enum.
+pub enum tailwind.UtilityFn {
+    U1 { f: tailwind.U1Fn },
+    U2 { f: tailwind.U2Fn },
+    U3 { f: tailwind.U3Fn },
+    U4 { f: tailwind.U4Fn },
+    U5 { f: tailwind.U5Fn },
+    /// `compat/legacy-utilities.ts`
+    Legacy { f: tailwind.LegacyFn },
+}
+
+/// What a functional utility takes: Tailwind's `UtilityDescription`.
+pub struct tailwind.Functional {
+    pub theme_keys: Vec<str> = []
+    pub supports_negative: bool = false
+    pub supports_fractions: bool = false
+    /// The value without one (`rounded`): `.None` is Tailwind's `undefined`, the theme's bare
+    /// variable; `.Some(.None)` its `null`, none.
+    pub default_value: Option<Option<str>> = .None
+    pub static_values: Vec<(str, Vec<tailwind.Node>)> = []
+    pub bare: tailwind.Bare = .None
+    pub negative_bare: tailwind.Bare = .None
+    pub handle: tailwind.Handle
+}
+
+/// A utility of a root: how it compiles, and the value types it takes (Tailwind's `options.types`:
+/// one with several, `any` among them, is a fallback).
+pub struct tailwind.Utility {
+    pub kind: tailwind.UtilityKind
+    pub compile: tailwind.Compile
+    pub types: Vec<str> = []
+}
+
+@derive(Copy, Eq)
+pub enum tailwind.VariantKind { Static, Functional, Compound }
+
+/// Which rules a variant makes, or which it can be a variant of.
+@derive(Copy, Eq)
+pub struct tailwind.Compounds {
+    pub at_rules: bool = false
+    pub style_rules: bool = false
+}
+
+/// How a variant changes a rule (a style rule or an at-rule).
+pub enum tailwind.Apply {
+    /// The rule's nodes in each of `selectors`: `staticVariant`.
+    Each { selectors: Vec<str> },
+    /// The rule's nodes in `selectors`, nested, outermost first: `hover` is `&:hover` holding
+    /// `@media (hover: hover)`.
+    Nested { selectors: Vec<str> },
+    /// A function of the rule and the variant (`variants.ts`'s callbacks): `variants.blood`'s
+    /// `apply_variant_fn`.
+    Custom { f: tailwind.VariantFn },
+}
+
+/// A variant: its kind, where it sorts, and how it changes a rule.
+pub struct tailwind.VariantDef {
+    pub kind: tailwind.VariantKind
+    pub order: u64
+    pub apply: tailwind.Apply
+    /// Which rules of the variant it's a variant of it takes (`group-*` takes style rules).
+    pub compounds_with: tailwind.Compounds = tailwind.Compounds {}
+    /// Which rules it makes.
+    pub compounds: tailwind.Compounds = tailwind.Compounds { style_rules: true }
+    /// How variants of the group it's in sort among themselves, when not by name.
+    pub compare: Option<tailwind.VariantFn> = .None
+}
+
+/// A theme with its utilities and variants.
+pub struct tailwind.DesignSystem {
+    pub theme: tailwind.Theme
+    /// Every utility is `!important`: `@import "tailwindcss" important`.
+    pub important: bool = false
+    /// Classes that make no CSS: `@source not inline(…)`.
+    pub ignored: Vec<str> = []
+    pub utilities: Map<str, Vec<tailwind.Utility>>
+    pub variants: Map<str, tailwind.VariantDef>
+    pub property_order: Map<str, u64>
+}
+
+/// Tailwind's utilities and variants on `theme`.
+pub fn tailwind.DesignSystem.new(move theme: tailwind.Theme) -> tailwind.DesignSystem {
+    let ds = tailwind.DesignSystem { theme: move theme, utilities: Map.new(), variants: Map.new(), property_order: tailwind.property_order() }
+    tailwind.register_utilities(mut ds)
+    tailwind.register_variants(mut ds)
+    ds
+}
+
+/// Whether the design system has utility `root` of `kind`.
+pub fn tailwind.DesignSystem.has_utility(ds: tailwind.DesignSystem, root: str, kind: tailwind.UtilityKind) -> bool {
+    let .Some(us) = ds.utilities.get_view(root) else { return false }
+    for u in us { if u.kind == kind { return true } }
+    false
+}
+
+/// Whether the design system has variant `root`.
+pub fn tailwind.DesignSystem.has_variant(ds: tailwind.DesignSystem, root: str) -> bool { ds.variants.contains(root) }
+
+/// Variant `root`'s kind.
+pub fn tailwind.DesignSystem.variant_kind(ds: tailwind.DesignSystem, root: str) -> Option<tailwind.VariantKind> {
+    let .Some(v) = ds.variants.get_view(root) else { return .None }
+    .Some(v.kind)
+}
+
+/// Adds a utility of `root`.
+pub fn tailwind.DesignSystem.utility(mut ds: tailwind.DesignSystem, root: str, kind: tailwind.UtilityKind, move compile: tailwind.Compile) {
+    ds.utilities.push_entry(root.clone(), tailwind.Utility { kind, compile: move compile })
+}
+
+/// Adds a functional utility of `root` taking values of `types`: `utilities.functional(name, fn, { types })`.
+pub fn tailwind.DesignSystem.typed_utility(mut ds: tailwind.DesignSystem, root: str, move compile: tailwind.Compile, types: Vec<str>) {
+    ds.utilities.push_entry(root.clone(), tailwind.Utility { kind: .Functional, compile: move compile, types: types.clone() })
+}
+
+/// Adds variant `name` after the others; `order` groups it with an earlier one.
+pub fn tailwind.DesignSystem.variant(mut ds: tailwind.DesignSystem, name: str, move def: tailwind.VariantDef) {
+    if ds.variants.index_of_opt(name) is .Some(i) {
+        ds.variants.with_value_mut(i) { v => v.kind = def.kind; v.apply = def.apply.clone(); v.compounds = def.compounds }
+        return
+    }
+    ds.variants.insert(name.clone(), move def)
+}
+
+/// The order the next variant gets.
+pub fn tailwind.DesignSystem.next_order(ds: tailwind.DesignSystem) -> u64 {
+    let last: u64 = 0
+    for v in ds.variants.values_view() { if v.order > last { last = v.order } }
+    last + 1
+}
+
+/// Whether compound variant `parent` can be a variant of `child`.
+pub fn tailwind.DesignSystem.compounds_with(ds: tailwind.DesignSystem, parent: str, child: tailwind.Variant) -> bool {
+    let .Some(p) = ds.variants.get_view(parent) else { return false }
+    let child_compounds = match child {
+        .Arbitrary { selector, .. } => tailwind.compounds_for_selectors([selector.clone()]),
+        .Static { root } => { let .Some(c) = ds.variants.get_view(root) else { return false }; c.compounds },
+        .Functional { root, .. } => { let .Some(c) = ds.variants.get_view(root) else { return false }; c.compounds },
+        .Compound { root, .. } => { let .Some(c) = ds.variants.get_view(root) else { return false }; c.compounds },
+    }
+    if p.kind != .Compound { return false }
+    if !child_compounds.at_rules && !child_compounds.style_rules { return false }
+    if !p.compounds_with.at_rules && !p.compounds_with.style_rules { return false }
+    (p.compounds_with.at_rules && child_compounds.at_rules) || (p.compounds_with.style_rules && child_compounds.style_rules)
+}
+
+/// Which rules `selectors` make: none if one is a pseudo-element or an at-rule but `@media`,
+/// `@supports` and `@container`.
+pub fn tailwind.compounds_for_selectors(selectors: Vec<str>) -> tailwind.Compounds {
+    let c = tailwind.Compounds {}
+    for s in selectors {
+        if s.starts_with("@") {
+            if !s.starts_with("@media") && !s.starts_with("@supports") && !s.starts_with("@container") { return tailwind.Compounds {} }
+            c.at_rules = true
+            continue
+        }
+        if s.contains("::") { return tailwind.Compounds {} }
+        c.style_rules = true
+    }
+    c
+}
+
+/// Sets the body of the `occurrence`th `@utility` utility of `root` and `kind` (the stylesheet may
+/// define one root more than once), once `@apply` in it is replaced.
+pub fn tailwind.DesignSystem.set_css_utility_nodes(mut ds: tailwind.DesignSystem, root: str, kind: tailwind.UtilityKind, occurrence: u64, nodes: Vec<tailwind.Node>) {
+    let .Some(i) = ds.utilities.index_of_opt(root) else { return }
+    ds.utilities.with_value_mut(i) { us =>
+        let seen: u64 = 0
+        for j in 0..us.len() {
+            if us[j].kind == kind && us[j].compile is .Css { utility } {
+                if seen == occurrence { us[j].compile = tailwind.Compile.Css { utility: utility.with_nodes(nodes) } }
+                seen += 1
+            }
+        }
+    }
+}

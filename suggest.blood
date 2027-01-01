@@ -1,0 +1,143 @@
+/// Why a class isn't one, and the nearest ones that are: for the compile error of a misspelled
+/// class. Tailwind's own suggestions (`intellisense.ts`) list every class; these come from the
+/// design system instead: its variants, its static utilities, and the theme's names for a
+/// utility's value, each kept only when it compiles.
+namespace tailwind
+
+/// What's wrong with `class`, which the design system doesn't have, as the compile error says it:
+/// "`bg-red-955` isn't a Tailwind class: `bg` takes no value `red-955` (did you mean bg-red-950?)".
+pub fn tailwind.why_not(class: str, ds: tailwind.DesignSystem) -> str {
+    let (reason, near) = why_not_parts(class, ds)
+    let text = "`${class}` isn't a Tailwind class: ${reason}"
+    if near.is_empty() { return text }
+    "${text} (did you mean ${std.text.join(near, ", ")}?)"
+}
+
+priv fn why_not_parts(class: str, ds: tailwind.DesignSystem) -> (str, Vec<str>) {
+    let parts = tailwind.segment(class, ':')
+    let prefix = ""
+    for i in 0..parts.len() - 1 {
+        let v = parts[i]
+        if v.is_empty() { return ("a variant is empty", []) }
+        if tailwind.parse_variant(v, ds).is_none() {
+            let names: Vec<str> = []
+            for k in ds.variants.keys_view() { names.push(k.clone()) }
+            let before = prefix.clone()
+            let after = std.text.join(parts.slice(i + 1, parts.len()), ":")
+            return ("there's no variant `${v}`", [ "${before}${n}:${after}" for n in tailwind.closest(v, names) ])
+        }
+        prefix.push("${v}:")
+    }
+    let raw = parts[parts.len() - 1].clone()
+    if raw.is_empty() { return ("the utility is empty", []) }
+    let bang_end = raw.ends_with("!")
+    let bang_start = raw.starts_with("!")
+    let whole = if bang_end { raw[0..raw.len() - 1].clone() } else if bang_start { raw[1..raw.len()].clone() } else { raw.clone() }
+    // a modifier (`/50`) stays as it's written
+    let slash = tailwind.segment(whole, '/')
+    let base = slash[0].clone()
+    let modifier = if slash.len() == 2 { "/${slash[1]}" } else { "" }
+    // the longest functional root it starts with
+    let root = ""
+    let idx = base.len()
+    while idx > 0 {
+        let cut = base[0..idx]
+        if idx < base.len() && ds.has_utility(cut, .Functional) { root = cut.clone(); break }
+        let before = base[0..idx]
+        idx = std.text.rfind(before, "-") catch { NotFound {} => 0 }
+    }
+    let statics: Vec<str> = []
+    for k in ds.utilities.keys_view() { if ds.has_utility(k, .Static) { statics.push(k.clone()) } }
+    if root.is_empty() {
+        // a static utility near it, or a functional root near its start with the rest
+        let tries: Vec<str> = [n.clone() for n in tailwind.closest_n(whole, statics, 6)]
+        let dash = base.find("-") catch { NotFound {} => base.len() }
+        if dash < base.len() {
+            let head = base[0..dash].clone()
+            let tail = base[dash + 1..base.len()].clone()
+            let roots: Vec<str> = []
+            for k in ds.utilities.keys_view() { if ds.has_utility(k, .Functional) { roots.push(k.clone()) } }
+            for r in tailwind.closest_n(head, roots, 6) { tries.push("${r}-${tail}${modifier}") }
+        }
+        return ("there's no utility `${base}`", suggest_compiling(tries, ds, prefix, bang_end, bang_start))
+    }
+    let value = base[root.len() + 1..base.len()].clone()
+    // the theme's names, and the static utilities of the root, that make a class with it
+    let options: Vec<str> = []
+    for key in ds.theme.values.keys_view() {
+        let name = key[2..key.len()].clone()
+        let segs = name.split("-")
+        for drop in 1..std.num.min(3, segs.len()) {
+            let suffix = std.text.join(segs.slice(drop, segs.len()), "-")
+            if !suffix.is_empty() && !options.contains(suffix) { options.push(suffix) }
+        }
+    }
+    for k in statics {
+        if k.starts_with("${root}-") {
+            let suffix = k[root.len() + 1..k.len()].clone()
+            if !options.contains(suffix) { options.push(suffix) }
+        }
+    }
+    // a number: the multiples of 0.25 around it
+    if tailwind.dimension(value) is .Some((n, unit)) {
+        if unit.is_empty() && n >= 0.0 {
+            let q = (n * 4.0).to_u64()
+            for k in [q, q + 1] {
+                let whole_part = k / 4
+                let text = match k % 4 { 0 => "${whole_part}", 1 => "${whole_part}.25", 2 => "${whole_part}.5", _ => "${whole_part}.75" }
+                if !options.contains(text) { options.push(text) }
+            }
+        }
+    }
+    let tries = ["${root}-${o}${modifier}" for o in tailwind.closest_n(value, options, 12)]
+    ("`${root}` takes no value `${value}`", suggest_compiling(tries, ds, prefix, bang_end, bang_start))
+}
+
+/// The first three of `tries` that compile, as they'd be written with the class's variants and `!`.
+priv fn suggest_compiling(tries: Vec<str>, ds: tailwind.DesignSystem, prefix: str, bang_end: bool, bang_start: bool) -> Vec<str> {
+    let near: Vec<str> = []
+    for c in tries {
+        let (nodes, _) = tailwind.compile_candidates([c.clone()], ds)
+        if nodes.is_empty() { continue }
+        let w = suggest_wrap(prefix, c, bang_end, bang_start)
+        if !near.contains(w) { near.push(w) }
+        if near.len() == 3 { break }
+    }
+    near
+}
+
+priv fn suggest_wrap(prefix: str, name: str, bang_end: bool, bang_start: bool) -> str {
+    if bang_end { "${prefix}${name}!" } else if bang_start { "${prefix}!${name}" } else { "${prefix}${name}" }
+}
+
+/// The `options` nearest `s` by edit distance: at most 3, and only near enough to be a typo.
+pub fn tailwind.closest(s: str, options: Vec<str>) -> Vec<str> { tailwind.closest_n(s, options, 3) }
+
+/// `closest`, at most `n`.
+pub fn tailwind.closest_n(s: str, options: Vec<str>, n: u64) -> Vec<str> {
+    let limit = std.num.max(2, s.len() / 4)
+    let scored: Vec<(u64, str)> = []
+    for o in options {
+        let d = distance(s, o)
+        if d <= limit { scored.push((d, o.clone())) }
+    }
+    scored.sort_by() { a, z => if a.0 != z.0 { if a.0 < z.0 { .Less } else { .Greater } } else if a.1 < z.1 { .Less } else if a.1 > z.1 { .Greater } else { .Equal } }
+    [p.1.clone() for p in scored.slice(0, std.num.min(n, scored.len()))]
+}
+
+/// The edit distance of `a` and `b`, or 99 when their lengths are too far apart for a typo.
+priv fn distance(a: str, b: str) -> u64 {
+    let al = a.len()
+    let bl = b.len()
+    if (al > bl && al - bl > 3) || (bl > al && bl - al > 3) { return 99 }
+    let prev: Vec<u64> = [j for j in 0..bl + 1]
+    for i in 0..al {
+        let row: Vec<u64> = [i + 1]
+        for j in 0..bl {
+            let cost: u64 = if a.byte(i) == b.byte(j) { 0 } else { 1 }
+            row.push(std.num.min(std.num.min(row[j] + 1, prev[j + 1] + 1), prev[j] + cost))
+        }
+        prev = row
+    }
+    prev[bl]
+}

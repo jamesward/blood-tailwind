@@ -1,0 +1,42 @@
+namespace tailwind
+
+/// Why the default stylesheet and `css` don't read, as Tailwind says it; `""` when they do.
+priv fn stylesheet_error(css: str) -> str {
+    match try tailwind.Compiler.new("${tailwind.default_css()}\n${css}") {
+        .Ok(_) => "",
+        .Err(tailwind.BadCss { reason }) => reason.clone(),
+    }
+}
+
+test "stylesheet: what @apply refuses, in Tailwind's words" {
+    assert stylesheet_error(".a { @apply nope; }") == "Cannot apply unknown utility class `nope`"
+    assert stylesheet_error(".a { @apply hovr:flex; }") == "Cannot apply utility class `hovr:flex` because the `hovr` variant does not exist."
+    assert stylesheet_error(".a { @apply hovr:focs:flex; }") == "Cannot apply utility class `hovr:focs:flex` because the `hovr` and `focs` variants do not exist."
+    assert stylesheet_error(".a { @apply hovr:nope; }") == "Cannot apply unknown utility class `hovr:nope`"
+    assert stylesheet_error("@keyframes x { to { @apply flex; } }") == "You cannot use `@apply` inside `@keyframes`."
+    assert stylesheet_error(".a { @apply flex --mixin; }") == "You cannot use `@apply` with both mixins and utilities. Please move `@apply --mixin` into a separate rule."
+    assert stylesheet_error(".a { @apply flex { color: red; } }") == "The rule `@apply flex` must not have a body."
+    assert stylesheet_error("@utility foo { @apply foo; }") == "You cannot `@apply` the `foo` utility here because it creates a circular dependency."
+    assert stylesheet_error("@utility a { @apply b; } @utility b { @apply a; }") == "You cannot `@apply` the `b` utility here because it creates a circular dependency."
+    assert stylesheet_error("@source not inline(\"flex\"); .a { @apply flex; }") == "Cannot apply utility class `flex` because it has been explicitly disabled: https://tailwindcss.com/docs/detecting-classes-in-source-files#explicitly-excluding-classes"
+}
+
+test "stylesheet: what @source, @utility and @theme refuse" {
+    assert stylesheet_error(".a { @source \"x\"; }") == "`@source` cannot be nested."
+    assert stylesheet_error("@source x;") == "`@source` paths must be quoted."
+    assert stylesheet_error("@utility foo-* { }") == "`@utility foo-*` is empty. Utilities should include at least one property."
+    assert stylesheet_error("@utility Foo { color: red; }") == "`@utility Foo` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter."
+    assert stylesheet_error("@utility foo* { color: red; }") == "`@utility foo*` defines an invalid utility name. A functional utility must end in `-*`."
+    assert stylesheet_error("@utility foo-*-bar { color: red; }") == "`@utility foo-*-bar` defines an invalid utility name. The dynamic portion marked by `-*` must appear once at the end."
+    assert stylesheet_error(".a { @utility foo { color: red; } }") == "`@utility` cannot be nested."
+    assert stylesheet_error("@theme { color: red; }") == "`@theme` blocks must only contain custom properties or `@keyframes`.\n\n  @theme {\n>   color: red;\n  }\n  "
+    assert stylesheet_error("@theme { .a { color: red } }") == "`@theme` blocks must only contain custom properties or `@keyframes`.\n\n  @theme {\n>   .a {\n>     color: red;\n>   }\n  }\n  "
+    assert stylesheet_error("@source \"x\" { }") == ""
+}
+
+test "stylesheet: CSS escapes undone, hex ones too" {
+    assert tailwind.unescape("foo-1\\/2") == "foo-1/2"
+    assert tailwind.unescape("\\31 0") == "10"
+    assert tailwind.unescape("a\\e9 b") == "aéb"
+    assert tailwind.unescape("plain") == "plain"
+}

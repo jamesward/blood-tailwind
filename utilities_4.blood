@@ -1,0 +1,628 @@
+/// Tailwind's utilities, part 4: `utilities.ts` (v4.3.5) lines 3802–4792: background clip,
+/// origin and blend modes, fill and stroke, object fit and position, padding, text alignment,
+/// indent, vertical alignment, fonts, text transform and decoration, placeholder color,
+/// animation, and the filter and backdrop filter utilities.
+namespace tailwind
+
+/// The functions this part's utilities compile by.
+pub enum tailwind.U4Fn {
+    /// `fill-red-500`, `fill-[#fff]`
+    Fill,
+    /// `stroke-red-500`, `stroke-2`, `stroke-[3px]`
+    Stroke,
+    /// `font-sans`, `font-bold`, `font-[Inter]`
+    Font,
+    /// `placeholder-red-500`: the color in `&::placeholder`.
+    Placeholder,
+    /// `decoration-red-500`, `decoration-2`
+    Decoration,
+    /// `filter`, `filter-none`, `filter-[…]`
+    Filter,
+    /// `backdrop-filter`, `backdrop-filter-none`, `backdrop-filter-[…]`
+    BackdropFilter,
+    /// `drop-shadow-lg`, `drop-shadow-red-500`, `drop-shadow-lg/50`
+    DropShadow,
+    /// A filter function of the value in `var`: `blur` sets `--tw-blur: blur(value)`.
+    FilterFn { var: str, func: str },
+    /// A backdrop filter function of the value in `var`.
+    BackdropFn { var: str, func: str },
+    /// A bare whole number as a percentage: `brightness-50` is `50%`.
+    Percent,
+    /// A bare whole number of degrees: `hue-rotate-15` is `15deg`.
+    Degrees,
+    /// A bare opacity as a percentage: `backdrop-opacity-2.5` is `2.5%`.
+    OpacityPercent,
+    /// A bare percentage from 50% to 200%: `font-stretch-75%`.
+    FontStretch,
+}
+
+priv fn u4_fn(f: tailwind.U4Fn) -> tailwind.UtilityFn { tailwind.UtilityFn.U4 { f: f.clone() } }
+
+priv fn u4_custom(f: tailwind.U4Fn) -> tailwind.Compile { tailwind.Compile.Custom { f: u4_fn(f) } }
+
+priv fn u4_handle_of(f: tailwind.U4Fn) -> tailwind.Handle { tailwind.Handle.Custom { f: u4_fn(f) } }
+
+priv fn u4_bare_of(f: tailwind.U4Fn) -> tailwind.Bare { tailwind.Bare.Custom { f: u4_fn(f) } }
+
+// ---- filters ----
+
+/// What `filter` is with each filter function's variable.
+priv fn u4_filter_value() -> str {
+    "var(--tw-blur, ) var(--tw-brightness, ) var(--tw-contrast, ) var(--tw-grayscale, ) var(--tw-hue-rotate, ) var(--tw-invert, ) var(--tw-saturate, ) var(--tw-sepia, ) var(--tw-drop-shadow, )"
+}
+
+/// What `backdrop-filter` is with each backdrop filter function's variable.
+priv fn u4_backdrop_value() -> str {
+    "var(--tw-backdrop-blur, ) var(--tw-backdrop-brightness, ) var(--tw-backdrop-contrast, ) var(--tw-backdrop-grayscale, ) var(--tw-backdrop-hue-rotate, ) var(--tw-backdrop-invert, ) var(--tw-backdrop-opacity, ) var(--tw-backdrop-saturate, ) var(--tw-backdrop-sepia, )"
+}
+
+/// The `@property` rules of the filter functions' variables.
+priv fn u4_filter_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-blur", .None, .None),
+        tailwind.property("--tw-brightness", .None, .None),
+        tailwind.property("--tw-contrast", .None, .None),
+        tailwind.property("--tw-grayscale", .None, .None),
+        tailwind.property("--tw-hue-rotate", .None, .None),
+        tailwind.property("--tw-invert", .None, .None),
+        tailwind.property("--tw-opacity", .None, .None),
+        tailwind.property("--tw-saturate", .None, .None),
+        tailwind.property("--tw-sepia", .None, .None),
+        tailwind.property("--tw-drop-shadow", .None, .None),
+        tailwind.property("--tw-drop-shadow-color", .None, .None),
+        tailwind.property("--tw-drop-shadow-alpha", .Some("100%"), .Some("<percentage>")),
+        tailwind.property("--tw-drop-shadow-size", .None, .None),
+    ])
+}
+
+/// The `@property` rules of the backdrop filter functions' variables.
+priv fn u4_backdrop_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-backdrop-blur", .None, .None),
+        tailwind.property("--tw-backdrop-brightness", .None, .None),
+        tailwind.property("--tw-backdrop-contrast", .None, .None),
+        tailwind.property("--tw-backdrop-grayscale", .None, .None),
+        tailwind.property("--tw-backdrop-hue-rotate", .None, .None),
+        tailwind.property("--tw-backdrop-invert", .None, .None),
+        tailwind.property("--tw-backdrop-opacity", .None, .None),
+        tailwind.property("--tw-backdrop-saturate", .None, .None),
+        tailwind.property("--tw-backdrop-sepia", .None, .None),
+    ])
+}
+
+/// A filter function: `--tw-<var>` set to `value`, and `filter`.
+priv fn u4_filter_nodes(var: str, value: str) -> Vec<tailwind.Node> {
+    [u4_filter_properties(), tailwind.decl(var, value), tailwind.decl("filter", u4_filter_value())]
+}
+
+/// A backdrop filter function: `--tw-backdrop-<var>` set to `value`, and `backdrop-filter`.
+priv fn u4_backdrop_nodes(var: str, value: str) -> Vec<tailwind.Node> {
+    [
+        u4_backdrop_properties(),
+        tailwind.decl(var, value),
+        tailwind.decl("-webkit-backdrop-filter", u4_backdrop_value()),
+        tailwind.decl("backdrop-filter", u4_backdrop_value()),
+    ]
+}
+
+/// A filter utility of the theme's values under `theme_keys`, bare values by `bare`.
+priv fn u4_filter_utility(mut ds: tailwind.DesignSystem, name: str, theme_keys: Vec<str>, default_value: Option<Option<str>>, move bare: tailwind.Bare) {
+    ds.functional_utility(name, tailwind.Functional {
+        theme_keys: theme_keys.clone(),
+        default_value: default_value.clone(),
+        bare,
+        handle: u4_handle_of(tailwind.U4Fn.FilterFn { var: "--tw-${name}", func: name.clone() }),
+    })
+}
+
+/// A backdrop filter utility: `backdrop-<func>`.
+priv fn u4_backdrop_utility(mut ds: tailwind.DesignSystem, func: str, theme_keys: Vec<str>, default_value: Option<Option<str>>, move bare: tailwind.Bare) {
+    ds.functional_utility("backdrop-${func}", tailwind.Functional {
+        theme_keys: theme_keys.clone(),
+        default_value: default_value.clone(),
+        bare,
+        handle: u4_handle_of(tailwind.U4Fn.BackdropFn { var: "--tw-backdrop-${func}", func: func.clone() }),
+    })
+}
+
+/// A filter utility that also has a negative: `-hue-rotate-15`.
+priv fn u4_negative_filter_utility(mut ds: tailwind.DesignSystem, name: str, theme_keys: Vec<str>, move handle: tailwind.Handle) {
+    ds.functional_utility(name, tailwind.Functional {
+        supports_negative: true,
+        theme_keys: theme_keys.clone(),
+        bare: u4_bare_of(.Degrees),
+        handle,
+    })
+}
+
+// ---- registering ----
+
+/// This part's utilities, in Tailwind's order.
+pub fn tailwind.register_utilities_4(mut ds: tailwind.DesignSystem) {
+    // background-clip
+    ds.static_utility("bg-clip-text", [("background-clip", "text")])
+    ds.static_utility("bg-clip-border", [("background-clip", "border-box")])
+    ds.static_utility("bg-clip-padding", [("background-clip", "padding-box")])
+    ds.static_utility("bg-clip-content", [("background-clip", "content-box")])
+
+    ds.static_utility("bg-origin-border", [("background-origin", "border-box")])
+    ds.static_utility("bg-origin-padding", [("background-origin", "padding-box")])
+    ds.static_utility("bg-origin-content", [("background-origin", "content-box")])
+
+    let blend_modes: Vec<str> = [
+        "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+        "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+    ]
+    for mode in blend_modes {
+        ds.static_utility("bg-blend-${mode}", [("background-blend-mode", mode.clone())])
+        ds.static_utility("mix-blend-${mode}", [("mix-blend-mode", mode.clone())])
+    }
+
+    ds.static_utility("mix-blend-plus-darker", [("mix-blend-mode", "plus-darker")])
+    ds.static_utility("mix-blend-plus-lighter", [("mix-blend-mode", "plus-lighter")])
+
+    ds.static_utility("fill-none", [("fill", "none")])
+    ds.utility("fill", .Functional, u4_custom(.Fill))
+
+    ds.static_utility("stroke-none", [("stroke", "none")])
+    ds.utility("stroke", .Functional, u4_custom(.Stroke))
+
+    ds.static_utility("object-contain", [("object-fit", "contain")])
+    ds.static_utility("object-cover", [("object-fit", "cover")])
+    ds.static_utility("object-fill", [("object-fit", "fill")])
+    ds.static_utility("object-none", [("object-fit", "none")])
+    ds.static_utility("object-scale-down", [("object-fit", "scale-down")])
+
+    let positions: Vec<(str, str)> = [
+        ("top", "top"), ("top-left", "left top"), ("top-right", "right top"), ("bottom", "bottom"),
+        ("bottom-left", "left bottom"), ("bottom-right", "right bottom"), ("left", "left"),
+        ("right", "right"), ("center", "center"),
+    ]
+    ds.functional_utility("object", tailwind.Functional {
+        theme_keys: ["--object-position"],
+        handle: tailwind.props("object-position"),
+        static_values: [(k.clone(), [tailwind.decl("object-position", v)]) for (k, v) in positions],
+    })
+
+    let paddings: Vec<(str, str)> = [
+        ("p", "padding"), ("px", "padding-inline"), ("py", "padding-block"), ("ps", "padding-inline-start"),
+        ("pe", "padding-inline-end"), ("pbs", "padding-block-start"), ("pbe", "padding-block-end"),
+        ("pt", "padding-top"), ("pr", "padding-right"), ("pb", "padding-bottom"), ("pl", "padding-left"),
+    ]
+    for (name, property) in paddings {
+        ds.spacing_utility(name, ["--padding", "--spacing"], tailwind.props(property), tailwind.SpacingOptions {})
+    }
+
+    ds.static_utility("text-left", [("text-align", "left")])
+    ds.static_utility("text-center", [("text-align", "center")])
+    ds.static_utility("text-right", [("text-align", "right")])
+    ds.static_utility("text-justify", [("text-align", "justify")])
+    ds.static_utility("text-start", [("text-align", "start")])
+    ds.static_utility("text-end", [("text-align", "end")])
+
+    ds.spacing_utility("indent", ["--text-indent", "--spacing"], tailwind.props("text-indent"), tailwind.SpacingOptions { negative: true })
+
+    ds.static_utility("align-baseline", [("vertical-align", "baseline")])
+    ds.static_utility("align-top", [("vertical-align", "top")])
+    ds.static_utility("align-middle", [("vertical-align", "middle")])
+    ds.static_utility("align-bottom", [("vertical-align", "bottom")])
+    ds.static_utility("align-text-top", [("vertical-align", "text-top")])
+    ds.static_utility("align-text-bottom", [("vertical-align", "text-bottom")])
+    ds.static_utility("align-sub", [("vertical-align", "sub")])
+    ds.static_utility("align-super", [("vertical-align", "super")])
+
+    ds.functional_utility("align", tailwind.Functional { handle: tailwind.props("vertical-align") })
+
+    ds.utility("font", .Functional, u4_custom(.Font))
+
+    // font-feature-settings
+    ds.functional_utility("font-features", tailwind.Functional { handle: tailwind.props("font-feature-settings") })
+
+    ds.static_utility("uppercase", [("text-transform", "uppercase")])
+    ds.static_utility("lowercase", [("text-transform", "lowercase")])
+    ds.static_utility("capitalize", [("text-transform", "capitalize")])
+    ds.static_utility("normal-case", [("text-transform", "none")])
+
+    ds.static_utility("italic", [("font-style", "italic")])
+    ds.static_utility("not-italic", [("font-style", "normal")])
+    ds.static_utility("underline", [("text-decoration-line", "underline")])
+    ds.static_utility("overline", [("text-decoration-line", "overline")])
+    ds.static_utility("line-through", [("text-decoration-line", "line-through")])
+    ds.static_utility("no-underline", [("text-decoration-line", "none")])
+
+    let stretches: Vec<str> = [
+        "normal", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+        "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
+    ]
+    for s in stretches { ds.static_utility("font-stretch-${s}", [("font-stretch", s.clone())]) }
+    ds.functional_utility("font-stretch", tailwind.Functional { bare: u4_bare_of(.FontStretch), handle: tailwind.props("font-stretch") })
+
+    ds.color_utility("placeholder", ["--placeholder-color", "--color"], u4_handle_of(.Placeholder))
+
+    // text-decoration-style
+    ds.static_utility("decoration-solid", [("text-decoration-style", "solid")])
+    ds.static_utility("decoration-double", [("text-decoration-style", "double")])
+    ds.static_utility("decoration-dotted", [("text-decoration-style", "dotted")])
+    ds.static_utility("decoration-dashed", [("text-decoration-style", "dashed")])
+    ds.static_utility("decoration-wavy", [("text-decoration-style", "wavy")])
+
+    // text-decoration-thickness
+    ds.static_utility("decoration-auto", [("text-decoration-thickness", "auto")])
+    ds.static_utility("decoration-from-font", [("text-decoration-thickness", "from-font")])
+
+    ds.utility("decoration", .Functional, u4_custom(.Decoration))
+
+    ds.functional_utility("animate", tailwind.Functional {
+        theme_keys: ["--animate"],
+        handle: tailwind.props("animation"),
+        static_values: [("none", [tailwind.decl("animation", "none")])],
+    })
+
+    ds.utility("filter", .Functional, u4_custom(.Filter))
+    ds.utility("backdrop-filter", .Functional, u4_custom(.BackdropFilter))
+
+    ds.functional_utility("blur", tailwind.Functional {
+        theme_keys: ["--blur"],
+        handle: u4_handle_of(tailwind.U4Fn.FilterFn { var: "--tw-blur", func: "blur" }),
+        static_values: [("none", u4_filter_nodes("--tw-blur", " "))],
+    })
+
+    ds.functional_utility("backdrop-blur", tailwind.Functional {
+        theme_keys: ["--backdrop-blur", "--blur"],
+        handle: u4_handle_of(tailwind.U4Fn.BackdropFn { var: "--tw-backdrop-blur", func: "blur" }),
+        static_values: [("none", u4_backdrop_nodes("--tw-backdrop-blur", " "))],
+    })
+
+    u4_filter_utility(mut ds, "brightness", ["--brightness"], .None, u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "brightness", ["--backdrop-brightness", "--brightness"], .None, u4_bare_of(.Percent))
+
+    u4_filter_utility(mut ds, "contrast", ["--contrast"], .None, u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "contrast", ["--backdrop-contrast", "--contrast"], .None, u4_bare_of(.Percent))
+
+    u4_filter_utility(mut ds, "grayscale", ["--grayscale"], .Some(.Some("100%")), u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "grayscale", ["--backdrop-grayscale", "--grayscale"], .Some(.Some("100%")), u4_bare_of(.Percent))
+
+    u4_negative_filter_utility(mut ds, "hue-rotate", ["--hue-rotate"], u4_handle_of(tailwind.U4Fn.FilterFn { var: "--tw-hue-rotate", func: "hue-rotate" }))
+    u4_negative_filter_utility(mut ds, "backdrop-hue-rotate", ["--backdrop-hue-rotate", "--hue-rotate"], u4_handle_of(tailwind.U4Fn.BackdropFn { var: "--tw-backdrop-hue-rotate", func: "hue-rotate" }))
+
+    u4_filter_utility(mut ds, "invert", ["--invert"], .Some(.Some("100%")), u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "invert", ["--backdrop-invert", "--invert"], .Some(.Some("100%")), u4_bare_of(.Percent))
+
+    u4_filter_utility(mut ds, "saturate", ["--saturate"], .None, u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "saturate", ["--backdrop-saturate", "--saturate"], .None, u4_bare_of(.Percent))
+
+    u4_filter_utility(mut ds, "sepia", ["--sepia"], .Some(.Some("100%")), u4_bare_of(.Percent))
+    u4_backdrop_utility(mut ds, "sepia", ["--backdrop-sepia", "--sepia"], .Some(.Some("100%")), u4_bare_of(.Percent))
+
+    ds.static_nodes("drop-shadow-none", u4_filter_nodes("--tw-drop-shadow", " "))
+
+    ds.utility("drop-shadow", .Functional, u4_custom(.DropShadow))
+
+    u4_backdrop_utility(mut ds, "opacity", ["--backdrop-opacity", "--opacity"], .None, u4_bare_of(.OpacityPercent))
+}
+
+// ---- compiling ----
+
+/// Function `f` compiling candidate `c`.
+pub fn tailwind.u4_compile(f: tailwind.U4Fn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value, modifier, .. } = c.base else { return .Skip }
+    match f {
+        .Fill => u4_fill(value, modifier, theme),
+        .Stroke => u4_stroke(value, modifier, theme),
+        .Font => u4_font(value, modifier, theme),
+        .Decoration => u4_decoration(value, modifier, theme),
+        .Filter => u4_filter(value, modifier),
+        .BackdropFilter => u4_backdrop_filter(value, modifier),
+        .DropShadow => u4_drop_shadow(value, modifier, theme),
+        _ => .Skip,
+    }
+}
+
+/// Function `f` as a `handle` of `value`.
+pub fn tailwind.u4_handle(f: tailwind.U4Fn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .Placeholder => .Some([tailwind.style_rule("&::placeholder", [tailwind.decl("--tw-sort", "placeholder-color"), tailwind.decl("color", value)])]),
+        .FilterFn { var, func } => .Some(u4_filter_nodes(var, "${func}(${value})")),
+        .BackdropFn { var, func } => .Some(u4_backdrop_nodes(var, "${func}(${value})")),
+        _ => .None,
+    }
+}
+
+/// Function `f` as a `handleBareValue` of `value`.
+pub fn tailwind.u4_bare(f: tailwind.U4Fn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .Percent => if tailwind.is_positive_integer(value) { .Some("${value}%") } else { .None },
+        .Degrees => if tailwind.is_positive_integer(value) { .Some("${value}deg") } else { .None },
+        .OpacityPercent => if tailwind.is_valid_opacity_value(value) { .Some("${value}%") } else { .None },
+        .FontStretch => u4_font_stretch(value),
+        _ => .None,
+    }
+}
+
+priv fn u4_nodes(move nodes: Vec<tailwind.Node>) -> tailwind.Compiled { tailwind.Compiled.Nodes { nodes } }
+
+/// The data type of an arbitrary value: its hint, or the first of `types` it is.
+priv fn u4_data_type(data_type: Option<str>, value: str, types: Vec<tailwind.DataType>) -> str {
+    if data_type is .Some(t) { return t.clone() }
+    match tailwind.infer_data_type(value, types) { .Some(t) => t.name(), .None => "" }
+}
+
+priv fn u4_fill(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        .Arbitrary { value: a, .. } => {
+            let .Some(color) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+            u4_nodes([tailwind.decl("fill", color)])
+        },
+        .Named { value: n, .. } => {
+            let .Some(color) = tailwind.resolve_theme_color(n, modifier, theme, ["--fill", "--color"]) else { return .Skip }
+            u4_nodes([tailwind.decl("fill", color)])
+        },
+    }
+}
+
+priv fn u4_stroke(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        .Arbitrary { value: a, data_type } => {
+            let t = u4_data_type(data_type, a, [.Color, .Number, .Length, .Percentage])
+            if tailwind.one_of(t, ["number", "length", "percentage"]) {
+                if modifier.is_some() { return .Skip }
+                return u4_nodes([tailwind.decl("stroke-width", a)])
+            }
+            let .Some(color) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+            u4_nodes([tailwind.decl("stroke", color)])
+        },
+        .Named { value: n, .. } => {
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--stroke", "--color"]) is .Some(color) {
+                return u4_nodes([tailwind.decl("stroke", color)])
+            }
+            // A modifier is only valid as the opacity of a stroke color. The value did not
+            // resolve to a color, so a modifier would be silently ignored.
+            if modifier.is_some() { return .Skip }
+            if theme.resolve(.Some(n.clone()), ["--stroke-width"]) is .Some(width) {
+                return u4_nodes([tailwind.decl("stroke-width", width)])
+            }
+            if tailwind.is_positive_integer(n) { return u4_nodes([tailwind.decl("stroke-width", n)]) }
+            .Skip
+        },
+    }
+}
+
+/// A font weight, with its `@property` rule.
+priv fn u4_font_weight(value: str) -> Vec<tailwind.Node> {
+    [
+        tailwind.at_root([tailwind.property("--tw-font-weight", .None, .None)]),
+        tailwind.decl("--tw-font-weight", value),
+        tailwind.decl("font-weight", value),
+    ]
+}
+
+priv fn u4_font(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    if modifier.is_some() { return .Skip }
+    match v {
+        .Arbitrary { value: a, data_type } => {
+            let t = u4_data_type(data_type, a, [.Number, .GenericName, .FamilyName])
+            if tailwind.one_of(t, ["generic-name", "family-name"]) { return u4_nodes([tailwind.decl("font-family", a)]) }
+            u4_nodes(u4_font_weight(a))
+        },
+        .Named { value: n, .. } => {
+            if theme.resolve_with(n, ["--font"], ["--font-feature-settings", "--font-variation-settings"]) is .Some((families, options)) {
+                let nodes: Vec<tailwind.Node> = [tailwind.decl("font-family", families)]
+                // Tailwind writes a declaration of each, and drops those without a value.
+                for name in ["font-feature-settings", "font-variation-settings"] {
+                    let key = "--${name}"
+                    for (k, o) in options {
+                        if k == key { nodes.push(tailwind.decl(name, o)) }
+                    }
+                }
+                return u4_nodes(nodes)
+            }
+            if theme.resolve(.Some(n.clone()), ["--font-weight"]) is .Some(weight) { return u4_nodes(u4_font_weight(weight)) }
+            .Skip
+        },
+    }
+}
+
+/// `value` if it's a whole percentage from 50% to 200%: only those are valid
+/// (https://developer.mozilla.org/en-US/docs/Web/CSS/font-stretch#percentage).
+priv fn u4_font_stretch(value: str) -> Option<str> {
+    if !value.ends_with("%") { return .None }
+    let body = value[0..value.len() - 1]
+    let .Some(num) = u4_js_number(body) else { return .None }
+    if num < 0.0 || num.floor() != num { return .None }
+    if num < 50.0 || num > 200.0 { return .None }
+    .Some(value.clone())
+}
+
+/// `s` as JavaScript's `Number(s)` reads it, `.None` for `NaN`: `''` is 0, and `0x`, `0o` and `0b`
+/// prefix hexadecimal, octal and binary whole numbers.
+priv fn u4_js_number(s: str) -> Option<f64> {
+    if s.is_empty() { return .Some(0.0) }
+    let radix: u64 = if s.starts_with("0x") || s.starts_with("0X") { 16 } else if s.starts_with("0o") || s.starts_with("0O") { 8 } else if s.starts_with("0b") || s.starts_with("0B") { 2 } else { 0 }
+    if radix == 0 {
+        let n = std.num.parse_f64(s) catch { Malformed {} => return .None }
+        if n.is_nan() { return .None }
+        return .Some(n)
+    }
+    if s.len() == 2 { return .None }
+    let n: f64 = 0.0
+    for i in 2..s.len() {
+        let c = s.byte(i)
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { 99 }
+        if d >= radix { return .None }
+        n = n * radix.to_f64() + d.to_f64()
+    }
+    .Some(n)
+}
+
+priv fn u4_decoration(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        .Arbitrary { value: a, data_type } => {
+            let t = u4_data_type(data_type, a, [.Color, .Length, .Percentage])
+            if tailwind.one_of(t, ["length", "percentage"]) {
+                if modifier.is_some() { return .Skip }
+                return u4_nodes([tailwind.decl("text-decoration-thickness", a)])
+            }
+            let .Some(color) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+            u4_nodes([tailwind.decl("text-decoration-color", color)])
+        },
+        .Named { value: n, .. } => {
+            // `text-decoration-thickness`
+            if theme.resolve(.Some(n.clone()), ["--text-decoration-thickness"]) is .Some(thickness) {
+                if modifier.is_some() { return .Skip }
+                return u4_nodes([tailwind.decl("text-decoration-thickness", thickness)])
+            }
+            if tailwind.is_positive_integer(n) {
+                if modifier.is_some() { return .Skip }
+                return u4_nodes([tailwind.decl("text-decoration-thickness", "${n}px")])
+            }
+            // `text-decoration-color`
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--text-decoration-color", "--color"]) is .Some(color) {
+                return u4_nodes([tailwind.decl("text-decoration-color", color)])
+            }
+            .Skip
+        },
+    }
+}
+
+priv fn u4_filter(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    if modifier.is_some() { return .Skip }
+    let .Some(v) = value else { return u4_nodes([u4_filter_properties(), tailwind.decl("filter", u4_filter_value())]) }
+    match v {
+        .Arbitrary { value: a, .. } => u4_nodes([tailwind.decl("filter", a)]),
+        .Named { value: n, .. } => if n == "none" { u4_nodes([tailwind.decl("filter", "none")]) } else { .Skip },
+    }
+}
+
+priv fn u4_backdrop_filter(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    if modifier.is_some() { return .Skip }
+    let .Some(v) = value else {
+        return u4_nodes([
+            u4_backdrop_properties(),
+            tailwind.decl("-webkit-backdrop-filter", u4_backdrop_value()),
+            tailwind.decl("backdrop-filter", u4_backdrop_value()),
+        ])
+    }
+    match v {
+        .Arbitrary { value: a, .. } => u4_nodes([tailwind.decl("-webkit-backdrop-filter", a), tailwind.decl("backdrop-filter", a)]),
+        .Named { value: n, .. } => {
+            if n != "none" { return .Skip }
+            u4_nodes([tailwind.decl("-webkit-backdrop-filter", "none"), tailwind.decl("backdrop-filter", "none")])
+        },
+    }
+}
+
+/// `var(--tw-drop-shadow-color, color)`
+priv fn u4_drop_shadow_var(color: str) -> str { "var(--tw-drop-shadow-color, ${color})" }
+
+/// `property` set to each of `value`'s shadows as a `drop-shadow(…)`, its color at opacity `alpha`:
+/// Tailwind's `alphaReplacedDropShadowProperties`.
+priv fn u4_alpha_replaced_drop_shadow(property: str, value: str, alpha: Option<str>) -> Vec<tailwind.Node> {
+    let requires_fallback = false
+    let replaced: Vec<str> = []
+    for shadow in tailwind.segment(value, ',') {
+        let r = tailwind.replace_shadow_colors(shadow) { color =>
+            match alpha {
+                .None => u4_drop_shadow_var(color),
+                .Some(a) => {
+                    // When the input is currentcolor, we use our existing `color-mix(…)` approach
+                    // to increase browser support. Note that the fallback of this is handled more
+                    // generically in post-processing.
+                    if color.starts_with("current") {
+                        u4_drop_shadow_var(tailwind.with_alpha(color, a))
+                    } else {
+                        // If any dynamic values are needed for the relative color syntax, we need
+                        // to insert a replacement as lightningcss won't be able to resolve them
+                        // statically.
+                        if color.starts_with("var(") || a.starts_with("var(") { requires_fallback = true }
+                        u4_drop_shadow_var(tailwind.replace_alpha(color, a))
+                    }
+                },
+            }
+        }
+        replaced.push("drop-shadow(${r})")
+    }
+    let replaced_value = std.text.join(replaced, " ")
+    if !requires_fallback { return [tailwind.decl(property, replaced_value)] }
+    let plain: Vec<str> = []
+    for shadow in tailwind.segment(value, ',') {
+        plain.push("drop-shadow(${tailwind.replace_shadow_colors(shadow) { color => u4_drop_shadow_var(color) }})")
+    }
+    [
+        tailwind.decl(property, std.text.join(plain, " ")),
+        tailwind.rule("@supports (color: lab(from red l a b))", [tailwind.decl(property, replaced_value)]),
+    ]
+}
+
+/// Each of `resolved`'s shadows as a `drop-shadow(…)`.
+priv fn u4_drop_shadows(resolved: str) -> str {
+    std.text.join(["drop-shadow(${s})" for s in tailwind.segment(resolved, ',')], " ")
+}
+
+/// A drop shadow of `value` at opacity `alpha`, then `--tw-drop-shadow` set to `shadow`.
+priv fn u4_drop_shadow_nodes(value: str, alpha: Option<str>, shadow: str) -> Vec<tailwind.Node> {
+    let nodes: Vec<tailwind.Node> = [u4_filter_properties()]
+    // Tailwind's `decl('--tw-drop-shadow-alpha', alpha)`: a declaration without a value is dropped.
+    if alpha is .Some(a) { nodes.push(tailwind.decl("--tw-drop-shadow-alpha", a)) }
+    for n in u4_alpha_replaced_drop_shadow("--tw-drop-shadow-size", value, alpha) { nodes.push(n.clone()) }
+    nodes.push(tailwind.decl("--tw-drop-shadow", shadow))
+    nodes.push(tailwind.decl("filter", u4_filter_value()))
+    nodes
+}
+
+/// A drop shadow's color.
+priv fn u4_drop_shadow_color(color: str) -> tailwind.Compiled {
+    u4_nodes([
+        u4_filter_properties(),
+        tailwind.decl("--tw-drop-shadow-color", color),
+        tailwind.decl("--tw-drop-shadow", "var(--tw-drop-shadow-size)"),
+    ])
+}
+
+priv fn u4_drop_shadow(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let alpha: Option<str> = .None
+    if modifier is .Some(m) {
+        match m {
+            .Arbitrary { value: a } => { alpha = .Some(a.clone()) },
+            .Named { value: n } => { if tailwind.is_valid_opacity_value(n) { alpha = .Some("${n}%") } },
+        }
+    }
+    let no_alpha = match alpha { .Some(a) => a.is_empty(), .None => true }
+
+    let .Some(v) = value else {
+        let .Some(raw) = theme.get(["--drop-shadow"]) else { return .Skip }
+        let .Some(resolved) = theme.resolve(.None, ["--drop-shadow"]) else { return .Skip }
+        if modifier.is_some() && no_alpha { return .Skip }
+        return u4_nodes(u4_drop_shadow_nodes(raw, alpha, u4_drop_shadows(resolved)))
+    }
+
+    match v {
+        .Arbitrary { value: a, data_type } => {
+            let t = u4_data_type(data_type, a, [.Color])
+            if t == "color" {
+                let .Some(color) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+                return u4_drop_shadow_color(tailwind.with_alpha(color, "var(--tw-drop-shadow-alpha)"))
+            }
+            if modifier.is_some() && no_alpha { return .Skip }
+            u4_nodes(u4_drop_shadow_nodes(a, alpha, "var(--tw-drop-shadow-size)"))
+        },
+        .Named { value: n, .. } => {
+            // Shadow size
+            let raw = theme.get(["--drop-shadow-${n}"]) ?? ""
+            let resolved = theme.resolve(.Some(n.clone()), ["--drop-shadow"]) ?? ""
+            if !raw.is_empty() && !resolved.is_empty() {
+                if modifier.is_some() && no_alpha { return .Skip }
+                if !no_alpha { return u4_nodes(u4_drop_shadow_nodes(raw, alpha, "var(--tw-drop-shadow-size)")) }
+                return u4_nodes(u4_drop_shadow_nodes(raw, alpha, u4_drop_shadows(resolved)))
+            }
+            // Shadow color
+            let .Some(color) = tailwind.resolve_theme_color(n, modifier, theme, ["--drop-shadow-color", "--color"]) else { return .Skip }
+            if color.is_empty() { return .Skip }
+            if color == "inherit" { return u4_drop_shadow_color("inherit") }
+            u4_drop_shadow_color(tailwind.with_alpha(color, "var(--tw-drop-shadow-alpha)"))
+        },
+    }
+}

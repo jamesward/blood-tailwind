@@ -1,0 +1,573 @@
+/// Nested rules written out flat (`ast.ts`'s `handleNesting`): style rules with their parents'
+/// selectors substituted for `&`, at-rules hoisted above the style rules they were in.
+namespace tailwind
+
+// At-rules that can be hoisted to the top without any repercussions: typically those that rely on
+// the environment, not parent information, and contain other rules or declarations.
+priv fn nst_hoistable(name: str) -> bool {
+    tailwind.one_of(name, ["@container", "@layer", "@media", "@page", "@scope", "@starting-style", "@supports", "@view-transition"])
+}
+
+// At-rules that can be dropped when they have no nodes. There's no telling an at-rule without a
+// body from one whose body is empty now.
+priv fn nst_droppable_if_empty(name: str) -> bool {
+    tailwind.one_of(name, ["@container", "@media", "@page", "@scope", "@starting-style", "@supports", "@view-transition"])
+}
+
+/// A node of the result as it's built: the node without its nodes, and the slots of its nodes.
+priv struct NstSlot {
+    node: tailwind.Node
+    kids: Vec<u64>
+}
+
+/// Where the next node goes: nowhere yet, into a slot's nodes, or nowhere at all (Tailwind's
+/// `nodes` list that was spread into its target and isn't in the result).
+@derive(Copy)
+priv enum NstNodes { Fresh, Into { slot: u64 }, Detached }
+
+/// A selector of the style rules around, and whether it can never match anything.
+priv struct NstEntry {
+    selector: str
+    dead: bool
+}
+
+/// The state of the walk: the result (slot 0 holds its top level) and Tailwind's stacks.
+priv struct Nst {
+    slots: Vec<NstSlot>
+    selectors: Vec<NstEntry>
+    at_rules: Vec<(str, str)>
+    nodes: NstNodes
+    seen_properties: Set<str>
+    dedupe: Vec<u64>
+    sources: Vec<str>
+}
+
+/// `ast` with its nesting flattened: at-rules outside the style rules they were in, `&` replaced
+/// by the parent's selector. A rule with a declaration of its own keeps what's nested in it (for
+/// devtools and gzip); one with an `@scope` in it doesn't, as `@scope` changes meaning nested.
+/// `Context` nodes with a `source` tell an `@scope` of a variant (`variant`) from one written in
+/// CSS.
+pub fn tailwind.handle_nesting(ast: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let st = Nst {
+        slots: [NstSlot { node: tailwind.Node.Comment { value: "" }, kids: [] }],
+        selectors: [],
+        at_rules: [],
+        nodes: .Fresh,
+        seen_properties: Set.new(),
+        dedupe: [],
+        sources: [],
+    }
+    for n in ast { nst_visit(mut st, n) }
+    // declarations that are exactly the same as a later one in their rule go
+    for d in st.dedupe {
+        let slot = d
+        let seen: Set<str> = Set.new()
+        let kept: Vec<u64> = []
+        let i = st.slots[slot].kids.len()
+        while i > 0 {
+            i -= 1
+            let k = st.slots[slot].kids[i]
+            if st.slots[k].node is .Decl { property, value, important } {
+                if !seen.insert("${property}\u{0}${value}\u{0}${important}") { continue }
+            }
+            kept.push(k)
+        }
+        kept.reverse()
+        st.slots[slot].kids = kept
+    }
+    [nst_build(st, k) for k in st.slots[0].kids]
+}
+
+priv fn nst_build(st: Nst, slot: u64) -> tailwind.Node {
+    let kids: Vec<tailwind.Node> = [nst_build(st, k) for k in st.slots[slot].kids]
+    match st.slots[slot].node {
+        .Rule { selector, .. } => tailwind.Node.Rule { selector: selector.clone(), nodes: kids },
+        .AtRule { name, params, .. } => tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: kids },
+        .Context { source, .. } => tailwind.Node.Context { source: source.clone(), nodes: kids },
+        .AtRoot { .. } => tailwind.Node.AtRoot { nodes: kids },
+        other => other.clone(),
+    }
+}
+
+/// `node` and all in it in the result's slots: the slot of `node`.
+priv fn nst_add(mut st: Nst, node: tailwind.Node) -> u64 {
+    let (shallow, children): (tailwind.Node, Vec<tailwind.Node>) = match node {
+        .Rule { selector, nodes } => (tailwind.Node.Rule { selector: selector.clone(), nodes: [] }, nodes.clone()),
+        .AtRule { name, params, nodes } => (tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: [] }, nodes.clone()),
+        .Context { source, nodes } => (tailwind.Node.Context { source: source.clone(), nodes: [] }, nodes.clone()),
+        .AtRoot { nodes } => (tailwind.Node.AtRoot { nodes: [] }, nodes.clone()),
+        other => (other.clone(), []),
+    }
+    let kids: Vec<u64> = [nst_add(mut st, c) for c in children]
+    st.slots.push(NstSlot { node: shallow, kids })
+    st.slots.len() - 1
+}
+
+priv fn nst_new_slot(mut st: Nst, move node: tailwind.Node, kid: u64) -> u64 {
+    st.slots.push(NstSlot { node, kids: [kid] })
+    st.slots.len() - 1
+}
+
+priv fn nst_last_kid(st: Nst, slot: u64) -> Option<u64> {
+    let kids = st.slots[slot].kids
+    if kids.is_empty() { return .None }
+    .Some(kids[kids.len() - 1])
+}
+
+priv fn nst_top_dead(st: Nst) -> bool {
+    if st.selectors.is_empty() { return false }
+    st.selectors[st.selectors.len() - 1].dead
+}
+
+/// Whether there's an `@scope` somewhere in `nodes`.
+priv fn nst_contains_scope(nodes: Vec<tailwind.Node>) -> bool {
+    for n in nodes {
+        let found = match n {
+            .Rule { nodes: c, .. } => nst_contains_scope(c),
+            .AtRule { name, nodes: c, .. } => name == "@scope" || nst_contains_scope(c),
+            .Context { nodes: c, .. } => nst_contains_scope(c),
+            .AtRoot { nodes: c } => nst_contains_scope(c),
+            _ => false,
+        }
+        if found { return true }
+    }
+    false
+}
+
+priv fn nst_visit(mut st: Nst, node: tailwind.Node) {
+    match node {
+        .Rule { selector, nodes: children } => nst_visit_rule(mut st, selector, children),
+        .AtRule { name, params, nodes: children } => nst_visit_at_rule(mut st, node, name, params, children),
+        .Decl { .. } => { if !nst_top_dead(st) { nst_emit(mut st, node) } },
+        .Comment { .. } => { if !nst_top_dead(st) { nst_emit(mut st, node) } },
+        .Context { source, nodes: children } => {
+            if !source.is_empty() { st.sources.push(source.clone()) }
+            for c in children { nst_visit(mut st, c) }
+            if !source.is_empty() { st.sources.truncate(st.sources.len() - 1) }
+        },
+        .AtRoot { nodes: children } => { for c in children { nst_visit(mut st, c) } },
+    }
+}
+
+priv fn nst_visit_rule(mut st: Nst, selector: str, children: Vec<tailwind.Node>) {
+    st.nodes = .Fresh
+    let live = true
+    if st.selectors.is_empty() {
+        // A rule with `&` and no parent rule: `&` is `:scope`, or `:where(:scope)` in an `@scope`,
+        // where it matches the scoping root without specificity
+        // (https://drafts.csswg.org/css-nesting-1/#nesting-at-scope). The selector parser
+        // tells an `&` from an escaped one or one in a string.
+        let pushed = selector.clone()
+        if selector.contains("&") {
+            let in_scope = for (name, _) in st.at_rules { if name == "@scope" { break true } } else { false }
+            let ast = tailwind.parse_selector(selector)
+            let changed = false
+            nst_replace_nesting(mut ast, if in_scope { ":where(:scope)" } else { ":scope" }, mut changed)
+            if changed { pushed = tailwind.selector_to_css(ast, false) }
+        }
+        st.selectors.push(NstEntry { selector: pushed, dead: false })
+    } else {
+        // A rule of just `&` is its children
+        if selector == "&" {
+            for c in children { nst_visit(mut st, c) }
+            return
+        }
+        let last = st.selectors[st.selectors.len() - 1].selector.clone()
+        let selectors: Vec<str> = [nst_substitute(s, last) for s in tailwind.segment(selector, ',')]
+        let lives: Vec<str> = [s.clone() for s in selectors if !nst_can_never_match(tailwind.parse_selector(s))]
+        if lives.is_empty() {
+            // None of the selectors can match anything, e.g. a utility with a nested `& > *` rule
+            // used with the `selection:` variant: `.selection\:utility::selection > *`. Its
+            // declarations go, but nested rules can still match, e.g. `:is(&, .fallback)`.
+            st.selectors.push(NstEntry { selector: std.text.join(selectors, ", "), dead: true })
+            live = false
+        } else {
+            st.selectors.push(NstEntry { selector: std.text.join(lives, ", "), dead: false })
+        }
+    }
+    // A rule with a declaration keeps what's nested in it: devtools show something for it, and
+    // the repetition of nesting gzips better. Not one with an `@scope` in it, which has to be
+    // hoisted.
+    let has_decl = for c in children { if c is .Decl { .. } { break true } } else { false }
+    if live && has_decl && !nst_contains_scope(children) {
+        for c in children { nst_emit(mut st, c) }
+    } else {
+        for c in children { nst_visit(mut st, c) }
+    }
+    st.nodes = .Fresh
+    st.selectors.truncate(st.selectors.len() - 1)
+}
+
+priv fn nst_visit_at_rule(mut st: Nst, node: tailwind.Node, name: str, params: str, children: Vec<tailwind.Node>) {
+    st.nodes = .Fresh
+    // In a rule that can never match anything, at-rules can't match either. Only hoistable ones,
+    // such as `@media` or `@scope`, can have rules in them that still match.
+    if nst_top_dead(st) {
+        // An empty `@layer` can set the layers' order: it stays, without the selector
+        if name == "@layer" && children.is_empty() {
+            let dead = std.mem.take(mut st.selectors)
+            nst_emit(mut st, node)
+            st.selectors = dead
+            return
+        }
+        if children.is_empty() || !nst_hoistable(name) { return }
+    }
+    // an empty at-rule that isn't dropped, such as `@layer a, b;`, can matter
+    if children.is_empty() && !nst_droppable_if_empty(name) {
+        nst_emit(mut st, node)
+        return
+    }
+    if !nst_hoistable(name) {
+        nst_emit(mut st, node)
+        return
+    }
+    let p = params.clone()
+    let kids = children.clone()
+    let masked: Option<Vec<NstEntry>> = .None
+    if name == "@scope" {
+        let is_variant = !st.sources.is_empty() && st.sources[st.sources.len() - 1] == "variant"
+        let has_parent = !st.selectors.is_empty()
+        // Lightning CSS fails on declarations right in an `@scope`: they go in a `&` rule
+        kids = nst_wrap_bare(kids)
+        // A variant's `@scope` puts the utility's rule in the scope, between its bounds:
+        // `.scoped\:underline { @scope (.from) to (.to) { … } }` is
+        // `@scope (.from) to (.to) { .scoped\:underline { … } }`. One written in CSS keeps CSS
+        // nesting's meaning: its `<scope-start>` is relative to the parent rule, and the rules in
+        // it to the scoping root: `.parent { @scope (.from) { color: red } }` is
+        // `@scope (.parent .from) { :where(:scope) { color: red } }` (Lightning CSS would drop
+        // `.parent`). See https://drafts.csswg.org/css-nesting-1/#nesting-at-scope.
+        if p.contains("&") || (!is_variant && has_parent) {
+            let parent_selector: Option<str> = if has_parent { .Some(st.selectors[st.selectors.len() - 1].selector.clone()) } else { .None }
+            let ast = tailwind.parse_value(p)
+            let is_scope_end = false
+            let consumed_parent = false
+            let scope_start: Option<str> = .None
+            let start_replacement = parent_selector.clone() ?? ":scope"
+            for i in 0..ast.len() {
+                if ast[i] is .Word { value } && value == "to" {
+                    is_scope_end = true
+                    continue
+                }
+                // a `(…)` group parses as a function without a name
+                let .Function { value: fname, nodes: group } = ast[i] else { continue }
+                if !fname.is_empty() { continue }
+                let selector = tailwind.value_to_css(group)
+                let replaced: Option<str> = .None
+                if !is_scope_end && !is_variant && parent_selector is .Some(ps) {
+                    // relative to the parent rule, like a nested rule's selector
+                    let parts: Vec<str> = [nst_substitute(part.trim(), ps) for part in tailwind.segment(selector, ',')]
+                    replaced = .Some(std.text.join(parts, ", "))
+                    consumed_parent = true
+                } else if selector.contains("&") {
+                    // `&` in `<scope-start>` is the parent rule's elements (`:scope` without one),
+                    // in `<scope-end>` the scoping root
+                    replaced = .Some(nst_substitute(selector, if is_scope_end { ":where(:scope)" } else { start_replacement }))
+                    if !is_scope_end && has_parent { consumed_parent = true }
+                }
+                if replaced is .Some(r) { ast[i] = tailwind.Value.Function { value: "", nodes: [tailwind.Value.Word { value: r.clone() }] } }
+                if !is_scope_end {
+                    if ast[i] is .Function { nodes: g, .. } { scope_start = .Some(tailwind.value_to_css(g)) }
+                }
+            }
+            p = tailwind.value_to_css(ast)
+            // The `<scope-start>` has the parent in it, and the parent can never match: nothing is
+            // in scope. It can still be live when the parent is only part of it: `:is(&, .fallback)`.
+            if consumed_parent && nst_top_dead(st) {
+                if scope_start is .Some(start) {
+                    if nst_can_never_match(tailwind.parse_selector(start)) { return }
+                }
+            }
+            // Once the parent is in the `<scope-start>`, the rules in the scope are relative to the
+            // scoping root: they resolve like top-level rules, `&` as `:where(:scope)`. With the
+            // parent's selector they'd match nothing.
+            if consumed_parent { masked = .Some(std.mem.take(mut st.selectors)) }
+        }
+    }
+    st.at_rules.push((name.clone(), p))
+    for c in kids { nst_visit(mut st, c) }
+    st.nodes = .Fresh
+    st.at_rules.truncate(st.at_rules.len() - 1)
+    if masked is .Some(m) { st.selectors = m.clone() }
+}
+
+/// `nodes` with each run of declarations and comments in a `&` rule, in contexts too.
+priv fn nst_wrap_bare(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    let group: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { .. } => { group.push(n.clone()); continue },
+            .Comment { .. } => { group.push(n.clone()); continue },
+            _ => {},
+        }
+        if !group.is_empty() { out.push(tailwind.style_rule("&", std.mem.take(mut group))) }
+        match n {
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: nst_wrap_bare(c) }),
+            other => out.push(other.clone()),
+        }
+    }
+    if !group.is_empty() { out.push(tailwind.style_rule("&", group)) }
+    out
+}
+
+/// `node` put in the result: with the nodes emitted last, or in a new rule with the current
+/// selector in the current at-rules, merged into the last rule or at-rules when they're the same.
+priv fn nst_emit(mut st: Nst, node: tailwind.Node) {
+    match st.nodes {
+        .Into { slot } => {
+            if node is .Decl { property, .. } {
+                if st.seen_properties.contains(property) {
+                    if !st.dedupe.contains(slot) { st.dedupe.push(slot) }
+                } else {
+                    st.seen_properties.insert(property.clone())
+                }
+            }
+            let idx = nst_add(mut st, node)
+            st.slots[slot].kids.push(idx)
+            return
+        },
+        .Detached => return,
+        .Fresh => {},
+    }
+    // no rules or at-rules around: the node as it is
+    if st.selectors.is_empty() && st.at_rules.is_empty() {
+        // the same at-rule without a body twice, once: `@layer a, b;`
+        if node is .AtRule { name, params, nodes } && nodes.is_empty() {
+            if nst_last_kid(st, 0) is .Some(l) {
+                if st.slots[l].node is .AtRule { name: ln, params: lp, .. } && ln == name && lp == params && st.slots[l].kids.is_empty() { return }
+            }
+        }
+        let idx = nst_add(mut st, node)
+        st.slots[0].kids.push(idx)
+        return
+    }
+    st.seen_properties = Set.new()
+    if node is .Decl { property, .. } { st.seen_properties.insert(property.clone()) }
+    // into the last at-rules when they're the ones around
+    let target: u64 = 0
+    let offset: u64 = 0
+    let last = nst_last_kid(st, target)
+    if last is .Some(first) && st.slots[first].node is .AtRule { .. } {
+        for (name, params) in st.at_rules {
+            let .Some(l) = last else { break }
+            let .AtRule { name: ln, params: lp, .. } = st.slots[l].node else { break }
+            if ln != name || lp != params { break }
+            offset += 1
+            target = l
+            last = nst_last_kid(st, l)
+        }
+    }
+    let idx = nst_add(mut st, node)
+    let root: Option<u64> = .None
+    if !st.selectors.is_empty() {
+        let selector = st.selectors[st.selectors.len() - 1].selector.clone()
+        // into the last rule when it has the same selector and no at-rules are left to add
+        if st.at_rules.len() <= offset {
+            if nst_last_kid(st, target) is .Some(l) && st.slots[l].node is .Rule { selector: ls, .. } && ls == selector {
+                st.slots[l].kids.push(idx)
+                st.nodes = .Into { slot: l }
+                // the group may repeat declarations of the rule: the dedupe pass sees to them
+                if !st.dedupe.contains(l) { st.dedupe.push(l) }
+                return
+            }
+        }
+        let r = nst_new_slot(mut st, tailwind.style_rule(selector, []), idx)
+        st.nodes = .Into { slot: r }
+        root = .Some(r)
+    }
+    let i = st.at_rules.len()
+    while i > offset {
+        i -= 1
+        let (name, params) = st.at_rules[i].clone()
+        let kid = root ?? idx
+        let a = nst_new_slot(mut st, tailwind.at_rule(name, params, []), kid)
+        if root.is_none() { st.nodes = .Into { slot: a } }
+        root = .Some(a)
+    }
+    match root {
+        .Some(r) => st.slots[target].kids.push(r),
+        .None => {
+            st.slots[target].kids.push(idx)
+            st.nodes = .Detached
+        },
+    }
+}
+
+/// Each `&` in `nodes` replaced by `replacement`.
+priv fn nst_replace_nesting(mut nodes: Vec<tailwind.SelectorNode>, replacement: str, mut changed: bool) {
+    for i in 0..nodes.len() {
+        let n = nodes[i].clone()
+        match n {
+            .Selector { value } => {
+                if value == "&" {
+                    changed = true
+                    nodes[i] = tailwind.SelectorNode.Selector { value: replacement.clone() }
+                }
+            },
+            .List { nodes: c } => { let k = c.clone(); nst_replace_nesting(mut k, replacement, mut changed); nodes[i] = tailwind.SelectorNode.List { nodes: k } },
+            .Complex { nodes: c } => { let k = c.clone(); nst_replace_nesting(mut k, replacement, mut changed); nodes[i] = tailwind.SelectorNode.Complex { nodes: k } },
+            .Compound { nodes: c } => { let k = c.clone(); nst_replace_nesting(mut k, replacement, mut changed); nodes[i] = tailwind.SelectorNode.Compound { nodes: k } },
+            .Function { value, nodes: c } => { let k = c.clone(); nst_replace_nesting(mut k, replacement, mut changed); nodes[i] = tailwind.SelectorNode.Function { value: value.clone(), nodes: k } },
+            _ => {},
+        }
+    }
+}
+
+/// The kinds of selector nodes that hold others.
+@derive(Copy, Eq)
+priv enum NstKind { List, Complex, Compound, Function }
+
+/// What `&` is replaced by, with what it's parsed as.
+priv struct NstParent {
+    selector: str
+    ast: Vec<tailwind.SelectorNode>
+}
+
+/// Where a node is: the kind of its parent, the parent's index in its own parent, and that
+/// parent's kind.
+@derive(Copy)
+priv struct NstWhere {
+    parent: Option<NstKind>
+    parent_index: u64
+    grand: Option<NstKind>
+}
+
+/// `selector` with its `&` replaced by `parent` with `:is(…)`'s meaning, or `parent` and a
+/// descendant combinator before it when it has no `&`. `:is(…)` goes where it's safe to.
+priv fn nst_substitute(selector: str, parent: str) -> str {
+    let p = NstParent { selector: parent.clone(), ast: tailwind.parse_selector(parent) }
+    // `&` could be escaped or in an attribute selector: the parser tells
+    if selector.contains("&") {
+        let ast = tailwind.parse_selector(selector)
+        let changed = false
+        nst_substitute_in(mut ast, p, NstWhere { parent: .None, parent_index: 0, grand: .None }, mut changed)
+        if changed { return tailwind.selector_to_css(ast, false) }
+    }
+    if p.ast.len() == 1 && p.ast[0] is .List { .. } { return ":is(${parent}) ${selector}" }
+    "${parent} ${selector}"
+}
+
+priv fn nst_substitute_in(mut nodes: Vec<tailwind.SelectorNode>, p: NstParent, at: NstWhere, mut changed: bool) {
+    let i: u64 = 0
+    while i < nodes.len() {
+        let nesting = nodes[i] is .Selector { value } && value == "&"
+        if nesting {
+            changed = true
+            let value = if nst_drops_is(nodes, i, p, at) { p.selector.clone() } else { ":is(${p.selector})" }
+            nodes[i] = tailwind.SelectorNode.Selector { value }
+        }
+        let inner = NstWhere { parent: .None, parent_index: i, grand: at.parent }
+        let n = nodes[i].clone()
+        match n {
+            .List { nodes: c } => { let k = c.clone(); nst_substitute_in(mut k, p, NstWhere { parent: .Some(.List), ..inner }, mut changed); nodes[i] = tailwind.SelectorNode.List { nodes: k } },
+            .Complex { nodes: c } => { let k = c.clone(); nst_substitute_in(mut k, p, NstWhere { parent: .Some(.Complex), ..inner }, mut changed); nodes[i] = tailwind.SelectorNode.Complex { nodes: k } },
+            .Compound { nodes: c } => { let k = c.clone(); nst_substitute_in(mut k, p, NstWhere { parent: .Some(.Compound), ..inner }, mut changed); nodes[i] = tailwind.SelectorNode.Compound { nodes: k } },
+            .Function { value, nodes: c } => { let k = c.clone(); nst_substitute_in(mut k, p, NstWhere { parent: .Some(.Function), ..inner }, mut changed); nodes[i] = tailwind.SelectorNode.Function { value: value.clone(), nodes: k } },
+            _ => {},
+        }
+        // `*` first in a compound selector goes: `*:hover` is `:hover`. Not before a namespace:
+        // `*|div` (any namespace) isn't `|div` (none).
+        if i == 0 && nodes.len() > 1 && at.parent == .Some(.Compound) && tailwind.is_universal_selector(nodes[0]) {
+            let namespaced = nodes[1] is .Selector { value } && value.starts_with("|")
+            if !namespaced {
+                nodes = nodes.slice(1, nodes.len())
+                continue
+            }
+        }
+        i += 1
+    }
+}
+
+/// Whether the `&` at `nodes[i]` can be the parent selector itself rather than `:is(parent)`.
+priv fn nst_drops_is(nodes: Vec<tailwind.SelectorNode>, i: u64, p: NstParent, at: NstWhere) -> bool {
+    let .Some(parent) = at.parent else { return false }
+    // a list of selectors needs `:is(…)`
+    if p.ast.len() == 1 && p.ast[0] is .List { .. } { return false }
+    let complex_parent = !p.ast.is_empty() && p.ast[0] is .Complex { .. }
+    let simple_first = !p.ast.is_empty() && (tailwind.is_universal_selector(p.ast[0]) || tailwind.is_type_selector(p.ast[0]))
+    match parent {
+        // `& [after]` is `parent [after]`; `[before] &` and `[before] & [after]` keep `:is(…)`
+        // for a complex parent: `[before] :is(.a > .b)` isn't `[before] .a > .b`
+        .Complex => i == 0 || !complex_parent,
+        .Compound => {
+            // In a compound selector in a complex one, not first: `:is(…)` stays for a complex
+            // parent, or `.system :is(.foo .bar):focus` would let `.system` and `.foo` swap.
+            if complex_parent && at.grand == .Some(.Complex) && at.parent_index != 0 { return false }
+            // `&*` and `&div` are invalid and stay so: they're written `*&` and `div&`
+            for j in i + 1..nodes.len() {
+                if tailwind.is_universal_selector(nodes[j]) || tailwind.is_type_selector(nodes[j]) { return false }
+            }
+            // `&[after]` is `parent[after]`
+            if i == 0 { return true }
+            // `[before]&` keeps `:is(…)` for a complex parent, and for `*` and `div`, which
+            // have to be first
+            !(complex_parent || simple_first)
+        },
+        // `:not(&)` is `:not(parent)`
+        .Function => true,
+        .List => false,
+    }
+}
+
+// Standard pseudo-elements, those of functions without their arguments (`::part`). Unknown
+// ones are kept as they are: some aren't real pseudo-elements, such as the deep combinators
+// `::ng-deep` (Angular) and `::v-deep` (Vue 2), which another compiler rewrites later.
+priv fn nst_is_standard_pseudo_element(node: tailwind.SelectorNode) -> bool {
+    let value = match node {
+        .Selector { value } => std.text.ascii_lower_str(value),
+        .Function { value, .. } => std.text.ascii_lower_str(value),
+        _ => return false,
+    }
+    if !tailwind.is_pseudo_element(node) { return false }
+    // legacy pseudo-elements with one colon, `:before`, and vendor-prefixed ones
+    if !value.starts_with("::") || value.starts_with("::-") { return true }
+    tailwind.one_of(value, [
+        "::after", "::backdrop", "::before", "::checkmark", "::column", "::cue", "::cue-region",
+        "::details-content", "::file-selector-button", "::first-letter", "::first-line",
+        "::grammar-error", "::highlight", "::marker", "::part", "::picker", "::picker-icon",
+        "::placeholder", "::scroll-button", "::scroll-marker", "::scroll-marker-group",
+        "::search-text", "::selection", "::slotted", "::spelling-error", "::target-text",
+        "::view-transition", "::view-transition-group", "::view-transition-group-children",
+        "::view-transition-image-pair", "::view-transition-new", "::view-transition-old",
+    ])
+}
+
+/// Whether the selector can never match anything: a pseudo-element can only be followed by
+/// pseudo-classes, so a combinator after one matches nothing (`.a::before > *`).
+priv fn nst_can_never_match(ast: Vec<tailwind.SelectorNode>) -> bool {
+    if ast.is_empty() { return false }
+    for n in ast { if !nst_is_dead(n) { return false } }
+    true
+}
+
+priv fn nst_is_dead(node: tailwind.SelectorNode) -> bool {
+    match node {
+        // every selector of a list
+        .List { nodes } => {
+            for n in nodes { if !nst_is_dead(n) { return false } }
+            true
+        },
+        .Complex { nodes } => {
+            for i in 0..nodes.len() {
+                if nodes[i] is .Combinator { .. } {
+                    if i == 0 { continue }
+                    let previous = nodes[i - 1]
+                    if nst_is_standard_pseudo_element(previous) { return true }
+                    if previous is .Compound { nodes: c } {
+                        for x in c { if nst_is_standard_pseudo_element(x) { return true } }
+                    }
+                } else if nst_is_dead(nodes[i]) {
+                    return true
+                }
+            }
+            false
+        },
+        .Compound { nodes } => {
+            for n in nodes { if nst_is_dead(n) { return true } }
+            false
+        },
+        // `:is(…)` and `:where(…)` take a forgiving list: dead only when all of it is
+        .Function { value, nodes } => (value == ":is" || value == ":where") && nst_can_never_match(nodes),
+        _ => false,
+    }
+}

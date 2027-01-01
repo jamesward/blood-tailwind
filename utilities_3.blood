@@ -1,0 +1,771 @@
+/// Tailwind's utilities, part 3: `utilities.ts` (v4.3.5) lines 2406–3801. Border styles, widths
+/// and colors, divides, backgrounds, gradients, masks and `box-decoration`.
+namespace tailwind
+
+/// What a mask stop utility (`maskStopUtility`) sets the stops of.
+pub enum tailwind.U3Mask {
+    /// Edge masks (`mask-x-from`): a linear gradient to each of `edges` (`top`, `right`,
+    /// `bottom`, `left`, in that order).
+    Edge { edges: Vec<str> },
+    Linear,
+    Radial,
+    Conic,
+}
+
+/// The functions this part's utilities compile by.
+pub enum tailwind.U3Fn {
+    /// `borderSideUtility`: `border${side}-style`, `-width` and `-color` (`side` is `-inline`
+    /// for `border-x`, empty for `border`).
+    BorderSide { side: str },
+    /// `divide-x` and `divide-y`'s `handle`, by `axis`.
+    DivideWidth { axis: str },
+    /// `divide-x` and `divide-y`'s `handleBareValue`: `2` is `2px`.
+    DividePx,
+    /// `bg-linear` and `-bg-linear`.
+    BgLinear { negative: bool },
+    /// `bg-conic` and `-bg-conic`.
+    BgConic { negative: bool },
+    BgRadial,
+    Bg,
+    /// `gradientStopUtility`: `from`, `via` or `to`.
+    GradientStop { stop: str },
+    Mask,
+    /// `maskStopUtility` for the `from` or `to` stop of `target`.
+    MaskStop { target: tailwind.U3Mask, stop: str },
+    /// `mask-linear` and `mask-conic`'s `handleBareValue` (`handleNegativeBareValue` when
+    /// `negative`): `45` is `calc(1deg * 45)`.
+    MaskAngle { negative: bool },
+    /// `mask-linear`'s `handle`.
+    MaskLinear,
+    /// `mask-radial`'s `handle`.
+    MaskRadial,
+    /// `mask-conic`'s `handle`.
+    MaskConic,
+}
+
+priv fn u3(move f: tailwind.U3Fn) -> tailwind.UtilityFn { tailwind.UtilityFn.U3 { f } }
+
+priv fn u3_custom(mut ds: tailwind.DesignSystem, root: str, move f: tailwind.U3Fn) {
+    ds.utility(root, .Functional, tailwind.Compile.Custom { f: u3(move f) })
+}
+
+/// A functional utility of only arbitrary values, set as `property`: `bg-size-[…]`.
+priv fn u3_arbitrary_only(mut ds: tailwind.DesignSystem, root: str, property: str) {
+    ds.functional_utility(root, tailwind.Functional { handle: tailwind.props(property) })
+}
+
+/// This part's utilities, in Tailwind's order.
+pub fn tailwind.register_utilities_3(mut ds: tailwind.DesignSystem) {
+    for style in ["solid", "dashed", "dotted", "double", "hidden", "none"] {
+        ds.static_utility("border-${style}", [("--tw-border-style", style.clone()), ("border-style", style.clone())])
+    }
+
+    // border-* (color)
+    let sides: Vec<(str, str)> = [
+        ("border", ""),
+        ("border-x", "-inline"),
+        ("border-y", "-block"),
+        ("border-s", "-inline-start"),
+        ("border-e", "-inline-end"),
+        ("border-bs", "-block-start"),
+        ("border-be", "-block-end"),
+        ("border-t", "-top"),
+        ("border-r", "-right"),
+        ("border-b", "-bottom"),
+        ("border-l", "-left"),
+    ]
+    for (root, side) in sides { u3_custom(mut ds, root, .BorderSide { side: side.clone() }) }
+
+    let default_width = ds.theme.get(["--default-border-width"]) ?? "1px"
+    for axis in ["x", "y"] {
+        ds.functional_utility("divide-${axis}", tailwind.Functional {
+            default_value: .Some(.Some(default_width.clone())),
+            theme_keys: ["--divide-width", "--border-width"],
+            bare: .Custom { f: u3(move .DividePx) },
+            handle: .Custom { f: u3(.DivideWidth { axis: axis.clone() }) },
+        })
+    }
+
+    for axis in ["x", "y"] {
+        ds.static_nodes("divide-${axis}-reverse", [
+            tailwind.at_root([tailwind.property("--tw-divide-${axis}-reverse", .Some("0"), .None)]),
+            tailwind.style_rule(":where(& > :not(:last-child))", [tailwind.decl("--tw-divide-${axis}-reverse", "1")]),
+        ])
+    }
+
+    for value in ["solid", "dashed", "dotted", "double", "none"] {
+        ds.static_nodes("divide-${value}", [
+            tailwind.style_rule(":where(& > :not(:last-child))", [
+                tailwind.decl("--tw-sort", "divide-style"),
+                tailwind.decl("--tw-border-style", value),
+                tailwind.decl("border-style", value),
+            ]),
+        ])
+    }
+
+    ds.static_utility("bg-auto", [("background-size", "auto")])
+    ds.static_utility("bg-cover", [("background-size", "cover")])
+    ds.static_utility("bg-contain", [("background-size", "contain")])
+    u3_arbitrary_only(mut ds, "bg-size", "background-size")
+
+    ds.static_utility("bg-fixed", [("background-attachment", "fixed")])
+    ds.static_utility("bg-local", [("background-attachment", "local")])
+    ds.static_utility("bg-scroll", [("background-attachment", "scroll")])
+
+    let positions: Vec<(str, str)> = [
+        ("top", "top"),
+        ("top-left", "left top"),
+        ("top-right", "right top"),
+        ("bottom", "bottom"),
+        ("bottom-left", "left bottom"),
+        ("bottom-right", "right bottom"),
+        ("left", "left"),
+        ("right", "right"),
+        ("center", "center"),
+    ]
+    for (name, value) in positions { ds.static_utility("bg-${name}", [("background-position", value.clone())]) }
+    u3_arbitrary_only(mut ds, "bg-position", "background-position")
+
+    let repeats: Vec<(str, str)> = [
+        ("repeat", "repeat"),
+        ("no-repeat", "no-repeat"),
+        ("repeat-x", "repeat-x"),
+        ("repeat-y", "repeat-y"),
+        ("repeat-round", "round"),
+        ("repeat-space", "space"),
+    ]
+    for (name, value) in repeats { ds.static_utility("bg-${name}", [("background-repeat", value.clone())]) }
+
+    ds.static_utility("bg-none", [("background-image", "none")])
+
+    u3_custom(mut ds, "-bg-linear", .BgLinear { negative: true })
+    u3_custom(mut ds, "bg-linear", .BgLinear { negative: false })
+    u3_custom(mut ds, "-bg-conic", .BgConic { negative: true })
+    u3_custom(mut ds, "bg-conic", .BgConic { negative: false })
+    u3_custom(mut ds, "bg-radial", .BgRadial)
+
+    u3_custom(mut ds, "bg", .Bg)
+
+    u3_custom(mut ds, "from", .GradientStop { stop: "from" })
+    ds.static_utility("via-none", [("--tw-gradient-via-stops", "initial")])
+    u3_custom(mut ds, "via", .GradientStop { stop: "via" })
+    u3_custom(mut ds, "to", .GradientStop { stop: "to" })
+
+    // `mask-image`
+    ds.static_utility("mask-none", [("mask-image", "none")])
+    u3_custom(mut ds, "mask", .Mask)
+
+    // `mask-composite`
+    for value in ["add", "subtract", "intersect", "exclude"] { ds.static_utility("mask-${value}", [("mask-composite", value.clone())]) }
+
+    // `mask-mode`: the "mode" of the mask given by mask-image
+    ds.static_utility("mask-alpha", [("mask-mode", "alpha")])
+    ds.static_utility("mask-luminance", [("mask-mode", "luminance")])
+    ds.static_utility("mask-match", [("mask-mode", "match-source")])
+
+    // `mask-type`: the "mode" of the current `<mask>` element, overridden by `mask-mode` if used
+    ds.static_utility("mask-type-alpha", [("mask-type", "alpha")])
+    ds.static_utility("mask-type-luminance", [("mask-type", "luminance")])
+
+    // `mask-size`
+    ds.static_utility("mask-auto", [("mask-size", "auto")])
+    ds.static_utility("mask-cover", [("mask-size", "cover")])
+    ds.static_utility("mask-contain", [("mask-size", "contain")])
+    u3_arbitrary_only(mut ds, "mask-size", "mask-size")
+
+    // `mask-position`
+    for (name, value) in positions { ds.static_utility("mask-${name}", [("mask-position", value.clone())]) }
+    u3_arbitrary_only(mut ds, "mask-position", "mask-position")
+
+    // `mask-repeat`
+    for (name, value) in repeats { ds.static_utility("mask-${name}", [("mask-repeat", value.clone())]) }
+
+    // `mask-clip`
+    let boxes: Vec<(str, str)> = [
+        ("border", "border-box"),
+        ("padding", "padding-box"),
+        ("content", "content-box"),
+        ("fill", "fill-box"),
+        ("stroke", "stroke-box"),
+        ("view", "view-box"),
+    ]
+    for (name, value) in boxes { ds.static_utility("mask-clip-${name}", [("mask-clip", value.clone())]) }
+    ds.static_utility("mask-no-clip", [("mask-clip", "no-clip")])
+
+    // `mask-origin`
+    for (name, value) in boxes { ds.static_utility("mask-origin-${name}", [("mask-origin", value.clone())]) }
+
+    // Edge masks
+    let edges: Vec<(str, Vec<str>)> = [
+        ("x", ["right", "left"]),
+        ("y", ["top", "bottom"]),
+        ("t", ["top"]),
+        ("r", ["right"]),
+        ("b", ["bottom"]),
+        ("l", ["left"]),
+    ]
+    for (name, es) in edges {
+        for stop in ["from", "to"] {
+            u3_custom(mut ds, "mask-${name}-${stop}", .MaskStop { target: .Edge { edges: es.clone() }, stop: stop.clone() })
+        }
+    }
+
+    // Linear masks
+    ds.functional_utility("mask-linear", tailwind.Functional {
+        default_value: .Some(.None),
+        supports_negative: true,
+        bare: .Custom { f: u3(.MaskAngle { negative: false }) },
+        negative_bare: .Custom { f: u3(.MaskAngle { negative: true }) },
+        handle: .Custom { f: u3(move .MaskLinear) },
+    })
+    u3_custom(mut ds, "mask-linear-from", .MaskStop { target: .Linear, stop: "from" })
+    u3_custom(mut ds, "mask-linear-to", .MaskStop { target: .Linear, stop: "to" })
+
+    // Radial masks
+    ds.static_utility("mask-circle", [("--tw-mask-radial-shape", "circle")])
+    ds.static_utility("mask-ellipse", [("--tw-mask-radial-shape", "ellipse")])
+    for size in ["closest-side", "farthest-side", "closest-corner", "farthest-corner"] {
+        ds.static_utility("mask-radial-${size}", [("--tw-mask-radial-size", size.clone())])
+    }
+    let radial_at: Vec<(str, str)> = [
+        ("top", "top"),
+        ("top-left", "top left"),
+        ("top-right", "top right"),
+        ("bottom", "bottom"),
+        ("bottom-left", "bottom left"),
+        ("bottom-right", "bottom right"),
+        ("left", "left"),
+        ("right", "right"),
+        ("center", "center"),
+    ]
+    for (name, value) in radial_at { ds.static_utility("mask-radial-at-${name}", [("--tw-mask-radial-position", value.clone())]) }
+    ds.functional_utility("mask-radial-at", tailwind.Functional {
+        default_value: .Some(.None),
+        handle: tailwind.props("--tw-mask-radial-position"),
+    })
+
+    // This can set just the size along with `mask-radial-from-*` et al, or the whole gradient if
+    // it's the only one used: `mask-radial-[40px_80px] mask-radial-from-50%`,
+    // `mask-radial-[96px_at_top,black_40%,transparent_80%,black_90%]`. The latter with
+    // `mask-radial-from-50%` produces nonsense and breaks, which is fine.
+    ds.functional_utility("mask-radial", tailwind.Functional {
+        default_value: .Some(.None),
+        handle: .Custom { f: u3(move .MaskRadial) },
+    })
+    u3_custom(mut ds, "mask-radial-from", .MaskStop { target: .Radial, stop: "from" })
+    u3_custom(mut ds, "mask-radial-to", .MaskStop { target: .Radial, stop: "to" })
+
+    // Conic masks
+    ds.functional_utility("mask-conic", tailwind.Functional {
+        default_value: .Some(.None),
+        supports_negative: true,
+        bare: .Custom { f: u3(.MaskAngle { negative: false }) },
+        negative_bare: .Custom { f: u3(.MaskAngle { negative: true }) },
+        handle: .Custom { f: u3(move .MaskConic) },
+    })
+    u3_custom(mut ds, "mask-conic-from", .MaskStop { target: .Conic, stop: "from" })
+    u3_custom(mut ds, "mask-conic-to", .MaskStop { target: .Conic, stop: "to" })
+
+    // `box-decoration-break`
+    for value in ["slice", "clone"] {
+        ds.static_utility("box-decoration-${value}", [("-webkit-box-decoration-break", value.clone()), ("box-decoration-break", value.clone())])
+    }
+}
+
+// ---- compiling ----
+
+/// The data type of arbitrary `value`: its hint, else the first of `types` it is; empty for
+/// none.
+priv fn u3_type(data_type: Option<str>, value: str, types: Vec<tailwind.DataType>) -> str {
+    if data_type is .Some(t) { return t.clone() }
+    match tailwind.infer_data_type(value, types) { .Some(t) => t.name(), .None => "" }
+}
+
+priv fn u3_nodes(move nodes: Vec<tailwind.Node>) -> tailwind.Compiled { tailwind.Compiled.Nodes { nodes } }
+
+/// Function `f` compiling candidate `c`.
+pub fn tailwind.u3_compile(f: tailwind.U3Fn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value, modifier, .. } = c.base else { return .Skip }
+    match f {
+        .BorderSide { side } => u3_border_side(side, value, modifier, theme),
+        .BgLinear { negative } => u3_bg_linear(negative, value, modifier),
+        .BgConic { negative } => u3_bg_conic(negative, value, modifier),
+        .BgRadial => u3_bg_radial(value, modifier),
+        .Bg => u3_bg(value, modifier, theme),
+        .GradientStop { stop } => u3_gradient_stop(stop, value, modifier, theme),
+        .Mask => u3_mask(value, modifier),
+        .MaskStop { target, stop } => u3_mask_stop(target, stop, value, modifier, theme),
+        _ => .Skip,
+    }
+}
+
+/// Function `f` as a `handle` of `value`.
+pub fn tailwind.u3_handle(f: tailwind.U3Fn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .DivideWidth { axis } => .Some(u3_divide(axis, value)),
+        .MaskLinear => .Some([
+            u3_mask_gradient_properties(),
+            u3_mask_target_properties(.Linear),
+            u3_mask_image(),
+            tailwind.decl("mask-composite", "intersect"),
+            tailwind.decl("--tw-mask-linear", "linear-gradient(var(--tw-mask-linear-stops, var(--tw-mask-linear-position)))"),
+            tailwind.decl("--tw-mask-linear-position", value),
+        ]),
+        .MaskRadial => .Some([
+            u3_mask_gradient_properties(),
+            u3_mask_target_properties(.Radial),
+            u3_mask_image(),
+            tailwind.decl("mask-composite", "intersect"),
+            tailwind.decl("--tw-mask-radial", "radial-gradient(var(--tw-mask-radial-stops, var(--tw-mask-radial-size)))"),
+            tailwind.decl("--tw-mask-radial-size", value),
+        ]),
+        .MaskConic => .Some([
+            u3_mask_gradient_properties(),
+            u3_mask_target_properties(.Conic),
+            u3_mask_image(),
+            tailwind.decl("mask-composite", "intersect"),
+            tailwind.decl("--tw-mask-conic", "conic-gradient(var(--tw-mask-conic-stops, var(--tw-mask-conic-position)))"),
+            tailwind.decl("--tw-mask-conic-position", value),
+        ]),
+        _ => .None,
+    }
+}
+
+/// Function `f` as a `handleBareValue` of `value`.
+pub fn tailwind.u3_bare(f: tailwind.U3Fn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .DividePx => {
+            if !tailwind.is_positive_integer(value) { return .None }
+            .Some("${value}px")
+        },
+        .MaskAngle { negative } => {
+            if !tailwind.is_positive_integer(value) { return .None }
+            if value == "0" { return .Some("0deg") }
+            if value == "1" { return .Some(if negative { "-1deg" } else { "1deg" }) }
+            if negative { .Some("calc(1deg * -${value})") } else { .Some("calc(1deg * ${value})") }
+        },
+        _ => .None,
+    }
+}
+
+// ---- borders ----
+
+priv fn u3_border_properties() -> tailwind.Node {
+    tailwind.at_root([tailwind.property("--tw-border-style", .Some("solid"), .None)])
+}
+
+priv fn u3_border_width(side: str, value: str) -> tailwind.Compiled {
+    u3_nodes([
+        u3_border_properties(),
+        tailwind.decl("border${side}-style", "var(--tw-border-style)"),
+        tailwind.decl("border${side}-width", value),
+    ])
+}
+
+priv fn u3_border_color(side: str, value: str) -> tailwind.Compiled {
+    u3_nodes([tailwind.decl("border${side}-color", value)])
+}
+
+priv fn u3_border_side(side: str, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else {
+        if modifier.is_some() { return .Skip }
+        return u3_border_width(side, theme.get(["--default-border-width"]) ?? "1px")
+    }
+    match v {
+        .Arbitrary { data_type, value: a } => {
+            let types: Vec<tailwind.DataType> = [.Color, .LineWidth, .Length]
+            match u3_type(data_type, a, types) {
+                "line-width" | "length" => {
+                    if modifier.is_some() { return .Skip }
+                    u3_border_width(side, a)
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+                    u3_border_color(side, col)
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // `border-color` property
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--border-color", "--color"]) is .Some(col) { return u3_border_color(side, col) }
+            // `border-width` property
+            if modifier.is_some() { return .Skip }
+            if theme.resolve(.Some(n.clone()), ["--border-width"]) is .Some(w) { return u3_border_width(side, w) }
+            if tailwind.is_positive_integer(n) { return u3_border_width(side, "${n}px") }
+            .Skip
+        },
+    }
+}
+
+priv fn u3_divide(axis: str, value: str) -> Vec<tailwind.Node> {
+    let sides: Vec<tailwind.Node> = if axis == "x" {
+        [
+            tailwind.decl("border-inline-style", "var(--tw-border-style)"),
+            tailwind.decl("border-inline-start-width", "calc(${value} * var(--tw-divide-x-reverse))"),
+            tailwind.decl("border-inline-end-width", "calc(${value} * calc(1 - var(--tw-divide-x-reverse)))"),
+        ]
+    } else {
+        [
+            tailwind.decl("border-bottom-style", "var(--tw-border-style)"),
+            tailwind.decl("border-top-style", "var(--tw-border-style)"),
+            tailwind.decl("border-top-width", "calc(${value} * var(--tw-divide-y-reverse))"),
+            tailwind.decl("border-bottom-width", "calc(${value} * calc(1 - var(--tw-divide-y-reverse)))"),
+        ]
+    }
+    let body: Vec<tailwind.Node> = [
+        tailwind.decl("--tw-sort", "divide-${axis}-width"),
+        u3_border_properties(),
+        tailwind.decl("--tw-divide-${axis}-reverse", "0"),
+    ]
+    for n in sides { body.push(n.clone()) }
+    [
+        tailwind.at_root([tailwind.property("--tw-divide-${axis}-reverse", .Some("0"), .None)]),
+        tailwind.style_rule(":where(& > :not(:last-child))", body),
+    ]
+}
+
+// ---- backgrounds and gradients ----
+
+priv fn u3_interpolation(modifier: Option<tailwind.Modifier>) -> str {
+    match modifier {
+        .Some(.Named { value: m }) => match m {
+            "longer" | "shorter" | "increasing" | "decreasing" => "in oklch ${m} hue",
+            _ => "in ${m}",
+        },
+        .Some(.Arbitrary { value: m }) => m.clone(),
+        .None => "in oklab",
+    }
+}
+
+priv fn u3_linear_direction(value: str) -> Option<str> {
+    let d: Option<str> = match value {
+        "to-t" => .Some("to top"),
+        "to-tr" => .Some("to top right"),
+        "to-r" => .Some("to right"),
+        "to-br" => .Some("to bottom right"),
+        "to-b" => .Some("to bottom"),
+        "to-bl" => .Some("to bottom left"),
+        "to-l" => .Some("to left"),
+        "to-tl" => .Some("to top left"),
+        _ => .None,
+    }
+    d
+}
+
+priv fn u3_gradient(kind: str, position: str, fallback: bool) -> tailwind.Compiled {
+    let stops = if fallback { "var(--tw-gradient-stops,${position})" } else { "var(--tw-gradient-stops)" }
+    u3_nodes([
+        tailwind.decl("--tw-gradient-position", position),
+        tailwind.decl("background-image", "${kind}-gradient(${stops})"),
+    ])
+}
+
+priv fn u3_bg_linear(negative: bool, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    let n = match v {
+        .Arbitrary { data_type, value: a } => {
+            if modifier.is_some() { return .Skip }
+            let types: Vec<tailwind.DataType> = [.Angle]
+            if u3_type(data_type, a, types) == "angle" {
+                let angle = if negative { "calc(${a} * -1)" } else { a.clone() }
+                return u3_gradient("linear", angle, true)
+            }
+            if negative { return .Skip }
+            return u3_gradient("linear", a, true)
+        },
+        .Named { value: n, .. } => n.clone(),
+    }
+    let direction: Option<str> = if negative { .None } else { u3_linear_direction(n) }
+    let position = if direction is .Some(d) {
+        d
+    } else if tailwind.is_positive_integer(n) {
+        if negative { "calc(${n}deg * -1)" } else { "${n}deg" }
+    } else {
+        return .Skip
+    }
+    let interpolation = u3_interpolation(modifier)
+    u3_nodes([
+        tailwind.decl("--tw-gradient-position", position),
+        tailwind.rule("@supports (background-image: linear-gradient(in lab, red, red))", [
+            tailwind.decl("--tw-gradient-position", "${position} ${interpolation}"),
+        ]),
+        tailwind.decl("background-image", "linear-gradient(var(--tw-gradient-stops))"),
+    ])
+}
+
+priv fn u3_bg_conic(negative: bool, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    if value is .Some(.Arbitrary { value: a, .. }) {
+        if modifier.is_some() { return .Skip }
+        return u3_gradient("conic", a, true)
+    }
+    let interpolation = u3_interpolation(modifier)
+    let .Some(.Named { value: n, .. }) = value else { return u3_gradient("conic", interpolation, false) }
+    if !tailwind.is_positive_integer(n) { return .Skip }
+    let angle = if negative { "calc(${n}deg * -1)" } else { "${n}deg" }
+    u3_gradient("conic", "from ${angle} ${interpolation}", false)
+}
+
+priv fn u3_bg_radial(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    let .Some(v) = value else { return u3_gradient("radial", u3_interpolation(modifier), false) }
+    if v is .Arbitrary { value: a, .. } {
+        if modifier.is_some() { return .Skip }
+        return u3_gradient("radial", a, true)
+    }
+    .Skip
+}
+
+priv fn u3_bg(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        // Arbitrary values
+        .Arbitrary { data_type, value: a } => {
+            let types: Vec<tailwind.DataType> = [.Image, .Color, .Percentage, .Position, .BgSize, .Length, .Url]
+            match u3_type(data_type, a, types) {
+                "percentage" | "position" => {
+                    if modifier.is_some() { return .Skip }
+                    u3_nodes([tailwind.decl("background-position", a)])
+                },
+                "bg-size" | "length" | "size" => {
+                    if modifier.is_some() { return .Skip }
+                    u3_nodes([tailwind.decl("background-size", a)])
+                },
+                "image" | "url" => {
+                    if modifier.is_some() { return .Skip }
+                    u3_nodes([tailwind.decl("background-image", a)])
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+                    u3_nodes([tailwind.decl("background-color", col)])
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // `background-color` property
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--background-color", "--color"]) is .Some(col) {
+                return u3_nodes([tailwind.decl("background-color", col)])
+            }
+            // `background-image` property
+            if modifier.is_some() { return .Skip }
+            if theme.resolve(.Some(n.clone()), ["--background-image"]) is .Some(img) {
+                return u3_nodes([tailwind.decl("background-image", img)])
+            }
+            .Skip
+        },
+    }
+}
+
+priv fn u3_gradient_stop_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-gradient-position", .None, .None),
+        tailwind.property("--tw-gradient-from", .Some("#0000"), .Some("<color>")),
+        tailwind.property("--tw-gradient-via", .Some("#0000"), .Some("<color>")),
+        tailwind.property("--tw-gradient-to", .Some("#0000"), .Some("<color>")),
+        tailwind.property("--tw-gradient-stops", .None, .None),
+        tailwind.property("--tw-gradient-via-stops", .None, .None),
+        tailwind.property("--tw-gradient-from-position", .Some("0%"), .Some("<length-percentage>")),
+        tailwind.property("--tw-gradient-via-position", .Some("50%"), .Some("<length-percentage>")),
+        tailwind.property("--tw-gradient-to-position", .Some("100%"), .Some("<length-percentage>")),
+    ])
+}
+
+priv fn u3_gradient_color(stop: str, value: str) -> tailwind.Compiled {
+    let out: Vec<tailwind.Node> = [
+        u3_gradient_stop_properties(),
+        tailwind.decl("--tw-sort", "--tw-gradient-${stop}"),
+        tailwind.decl("--tw-gradient-${stop}", value),
+    ]
+    if stop == "via" {
+        out.push(tailwind.decl("--tw-gradient-via-stops", "var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position)"))
+        out.push(tailwind.decl("--tw-gradient-stops", "var(--tw-gradient-via-stops)"))
+    } else {
+        out.push(tailwind.decl("--tw-gradient-stops", "var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position))"))
+    }
+    u3_nodes(out)
+}
+
+priv fn u3_gradient_position(stop: str, value: str) -> tailwind.Compiled {
+    u3_nodes([u3_gradient_stop_properties(), tailwind.decl("--tw-gradient-${stop}-position", value)])
+}
+
+/// Whether `value` is a whole number of percent: `50%`.
+priv fn u3_is_integer_percent(value: str) -> bool {
+    value.ends_with("%") && tailwind.is_positive_integer(value[0..value.len() - 1])
+}
+
+priv fn u3_gradient_stop(stop: str, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        // Arbitrary values
+        .Arbitrary { data_type, value: a } => {
+            let types: Vec<tailwind.DataType> = [.Color, .Length, .Percentage]
+            match u3_type(data_type, a, types) {
+                "length" | "percentage" => {
+                    if modifier.is_some() { return .Skip }
+                    u3_gradient_position(stop, a)
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+                    u3_gradient_color(stop, col)
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // Known values: color stops
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--background-color", "--color"]) is .Some(col) { return u3_gradient_color(stop, col) }
+            // Known values: positions
+            if modifier.is_some() { return .Skip }
+            if theme.resolve(.Some(n.clone()), ["--gradient-color-stop-positions"]) is .Some(p) { return u3_gradient_position(stop, p) }
+            if u3_is_integer_percent(n) { return u3_gradient_position(stop, n) }
+            .Skip
+        },
+    }
+}
+
+// ---- masks ----
+
+priv fn u3_mask(value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    let .Some(.Arbitrary { data_type, value: a }) = value else { return .Skip }
+    if modifier.is_some() { return .Skip }
+    let types: Vec<tailwind.DataType> = [.Image, .Percentage, .Position, .BgSize, .Length, .Url]
+    match u3_type(data_type, a, types) {
+        "percentage" | "position" => u3_nodes([tailwind.decl("mask-position", a)]),
+        "bg-size" | "length" | "size" => u3_nodes([tailwind.decl("mask-size", a)]),
+        _ => u3_nodes([tailwind.decl("mask-image", a)]),
+    }
+}
+
+priv fn u3_mask_gradient_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-mask-linear", .Some("linear-gradient(#fff, #fff)"), .None),
+        tailwind.property("--tw-mask-radial", .Some("linear-gradient(#fff, #fff)"), .None),
+        tailwind.property("--tw-mask-conic", .Some("linear-gradient(#fff, #fff)"), .None),
+    ])
+}
+
+priv fn u3_mask_image() -> tailwind.Node {
+    tailwind.decl("mask-image", "var(--tw-mask-linear), var(--tw-mask-radial), var(--tw-mask-conic)")
+}
+
+/// The `@property` rules of a linear, radial or conic mask.
+priv fn u3_mask_target_properties(target: tailwind.U3Mask) -> tailwind.Node {
+    match target {
+        .Radial => tailwind.at_root([
+            tailwind.property("--tw-mask-radial-from-position", .Some("0%"), .None),
+            tailwind.property("--tw-mask-radial-to-position", .Some("100%"), .None),
+            tailwind.property("--tw-mask-radial-from-color", .Some("black"), .None),
+            tailwind.property("--tw-mask-radial-to-color", .Some("transparent"), .None),
+            tailwind.property("--tw-mask-radial-shape", .Some("ellipse"), .None),
+            tailwind.property("--tw-mask-radial-size", .Some("farthest-corner"), .None),
+            tailwind.property("--tw-mask-radial-position", .Some("center"), .None),
+        ]),
+        .Conic => u3_mask_angle_properties("conic"),
+        _ => u3_mask_angle_properties("linear"),
+    }
+}
+
+priv fn u3_mask_angle_properties(kind: str) -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-mask-${kind}-position", .Some("0deg"), .None),
+        tailwind.property("--tw-mask-${kind}-from-position", .Some("0%"), .None),
+        tailwind.property("--tw-mask-${kind}-to-position", .Some("100%"), .None),
+        tailwind.property("--tw-mask-${kind}-from-color", .Some("black"), .None),
+        tailwind.property("--tw-mask-${kind}-to-color", .Some("transparent"), .None),
+    ])
+}
+
+/// A mask stop's nodes: `part` (`color` or `position`) of stop `stop` of `target` set to `value`.
+priv fn u3_mask_stop_nodes(target: tailwind.U3Mask, stop: str, part: str, value: str) -> tailwind.Compiled {
+    let out: Vec<tailwind.Node> = [u3_mask_gradient_properties()]
+    let kind = match target {
+        .Edge { edges } => {
+            out.push(tailwind.at_root([
+                tailwind.property("--tw-mask-left", .Some("linear-gradient(#fff, #fff)"), .None),
+                tailwind.property("--tw-mask-right", .Some("linear-gradient(#fff, #fff)"), .None),
+                tailwind.property("--tw-mask-bottom", .Some("linear-gradient(#fff, #fff)"), .None),
+                tailwind.property("--tw-mask-top", .Some("linear-gradient(#fff, #fff)"), .None),
+            ]))
+            out.push(u3_mask_image())
+            out.push(tailwind.decl("mask-composite", "intersect"))
+            out.push(tailwind.decl("--tw-mask-linear", "var(--tw-mask-left), var(--tw-mask-right), var(--tw-mask-bottom), var(--tw-mask-top)"))
+            for e in edges {
+                out.push(tailwind.decl("--tw-mask-${e}", "linear-gradient(to ${e}, var(--tw-mask-${e}-from-color) var(--tw-mask-${e}-from-position), var(--tw-mask-${e}-to-color) var(--tw-mask-${e}-to-position))"))
+                out.push(tailwind.at_root([
+                    tailwind.property("--tw-mask-${e}-from-position", .Some("0%"), .None),
+                    tailwind.property("--tw-mask-${e}-to-position", .Some("100%"), .None),
+                    tailwind.property("--tw-mask-${e}-from-color", .Some("black"), .None),
+                    tailwind.property("--tw-mask-${e}-to-color", .Some("transparent"), .None),
+                ]))
+                out.push(tailwind.decl("--tw-mask-${e}-${stop}-${part}", value))
+            }
+            return u3_nodes(out)
+        },
+        .Linear => "linear",
+        .Radial => "radial",
+        .Conic => "conic",
+    }
+    out.push(u3_mask_target_properties(target))
+    out.push(u3_mask_image())
+    out.push(tailwind.decl("mask-composite", "intersect"))
+    let stops = match kind {
+        "radial" => "var(--tw-mask-radial-shape) var(--tw-mask-radial-size) at var(--tw-mask-radial-position), var(--tw-mask-radial-from-color) var(--tw-mask-radial-from-position), var(--tw-mask-radial-to-color) var(--tw-mask-radial-to-position)",
+        "conic" => "from var(--tw-mask-conic-position), var(--tw-mask-conic-from-color) var(--tw-mask-conic-from-position), var(--tw-mask-conic-to-color) var(--tw-mask-conic-to-position)",
+        _ => "var(--tw-mask-linear-position), var(--tw-mask-linear-from-color) var(--tw-mask-linear-from-position), var(--tw-mask-linear-to-color) var(--tw-mask-linear-to-position)",
+    }
+    out.push(tailwind.decl("--tw-mask-${kind}-stops", stops))
+    out.push(tailwind.decl("--tw-mask-${kind}", "${kind}-gradient(var(--tw-mask-${kind}-stops))"))
+    out.push(tailwind.decl("--tw-mask-${kind}-${stop}-${part}", value))
+    u3_nodes(out)
+}
+
+priv fn u3_mask_stop(target: tailwind.U3Mask, stop: str, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = value else { return .Skip }
+    match v {
+        // Arbitrary values
+        .Arbitrary { data_type, value: a } => {
+            let types: Vec<tailwind.DataType> = [.Length, .Percentage, .Color]
+            match u3_type(data_type, a, types) {
+                "color" => {
+                    let .Some(col) = tailwind.as_color(a, modifier, theme) else { return .Skip }
+                    u3_mask_stop_nodes(target, stop, "color", col)
+                },
+                "percentage" => {
+                    if modifier.is_some() { return .Skip }
+                    if !u3_is_integer_percent_slice(a) { return .Skip }
+                    u3_mask_stop_nodes(target, stop, "position", a)
+                },
+                _ => {
+                    if modifier.is_some() { return .Skip }
+                    u3_mask_stop_nodes(target, stop, "position", a)
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // Known values: color stops
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--background-color", "--color"]) is .Some(col) {
+                return u3_mask_stop_nodes(target, stop, "color", col)
+            }
+            // Known values: positions
+            if modifier.is_some() { return .Skip }
+            let types: Vec<tailwind.DataType> = [.Number, .Percentage]
+            let .Some(t) = tailwind.infer_data_type(n, types) else { return .Skip }
+            match t {
+                .Number => {
+                    if theme.resolve(.None, ["--spacing"]).is_none() { return .Skip }
+                    if !tailwind.is_valid_spacing_multiplier(n) { return .Skip }
+                    u3_mask_stop_nodes(target, stop, "position", "--spacing(${n})")
+                },
+                .Percentage => {
+                    if !u3_is_integer_percent_slice(n) { return .Skip }
+                    u3_mask_stop_nodes(target, stop, "position", n)
+                },
+                _ => .Skip,
+            }
+        },
+    }
+}
+
+/// Whether `value` without its last character is a whole number: `isPositiveInteger(value.slice(0, -1))`.
+priv fn u3_is_integer_percent_slice(value: str) -> bool {
+    if value.is_empty() { return false }
+    tailwind.is_positive_integer(value[0..value.len() - 1])
+}

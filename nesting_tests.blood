@@ -1,0 +1,1486 @@
+namespace tailwind
+
+// Tailwind's `ast.test.ts` cases of `optimizeAst` and `handleNesting`. Most are generated from its
+// "optimization" tests (with `@in-variant { … }` as a variant's `Context`, as there).
+
+/// `nodes` with each `@in-variant` at-rule replaced by a variant's context of its nodes.
+priv fn nst_in_variant(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: nst_in_variant(c) }),
+            .AtRule { name, params, nodes: c } => {
+                if name == "@in-variant" {
+                    out.push(tailwind.Node.Context { source: "variant", nodes: nst_in_variant(c) })
+                } else {
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: nst_in_variant(c) })
+                }
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// The CSS as Tailwind's tests' `pretty` has it: trimmed, between newlines.
+priv fn nst_pretty(css: str) -> str {
+    let t = css.trim()
+    if t.is_empty() { return "" }
+    "\n${t}\n"
+}
+
+priv fn nst_optimized(input: str) -> str fails { tailwind.BadCss } {
+    nst_pretty(tailwind.to_css(tailwind.handle_nesting(nst_in_variant(tailwind.parse_css(input)?))))
+}
+
+/// Whether `input` with its nesting handled is `want`; shows both when it isn't.
+priv fn expect_nesting(input: str, want: str) -> bool fails { tailwind.BadCss } {
+    let got = nst_optimized(input)?
+    if got != want { let _ = dbg("--- input:\n${input}\n--- want:${want}--- got:${got}") }
+    got == want
+}
+
+priv fn nst_count(nodes: Vec<tailwind.Node>) -> u64 {
+    let n: u64 = 0
+    for c in nodes {
+        n += 1
+        match c {
+            .Rule { nodes: k, .. } => n += nst_count(k),
+            .AtRule { nodes: k, .. } => n += nst_count(k),
+            _ => {},
+        }
+    }
+    n
+}
+
+/// Whether `root { nested { --x: 0 } }` is one rule of one declaration, with selector `want`.
+priv fn expect_nested_selector(root: str, nested: str, want: str) -> bool fails { tailwind.BadCss } {
+    let css = tailwind.to_css([tailwind.rule(root, [tailwind.rule(nested, [tailwind.decl("--x", "0")])])])
+    let ast = tailwind.parse_css(nst_optimized(css)?)?
+    let got = if ast.len() == 1 && ast[0] is .Rule { selector, .. } { selector.clone() } else { "(not one rule)" }
+    let ok = nst_count(ast) == 2 && got == want
+    if !ok { let _ = dbg("${root} { ${nested} }: want ${want}, got ${got}") }
+    ok
+}
+
+priv fn nst_optimize_ast(input: str) -> str fails { tailwind.BadCss } {
+    let ast = tailwind.parse_css(input)?
+    nst_pretty(tailwind.to_css(tailwind.optimize(ast, tailwind.Theme.new(), tailwind.Usage {}, tailwind.Polyfills {})))
+}
+
+test "nesting: should not emit empty rules once optimized" {
+    let got = nst_optimize_ast(r##"/* Empty rule */
+.foo {
+}
+
+/* Empty rule, with nesting */
+.foo {
+  .bar {
+  }
+  .baz {
+  }
+}
+
+/* Empty rule, with special case '&' rules */
+.foo {
+  & {
+    &:hover {
+    }
+    &:focus {
+    }
+  }
+}
+
+/* Empty at-rule */
+@media (min-width: 768px) {
+}
+
+/* Empty at-rule with nesting*/
+@media (min-width: 768px) {
+  .foo {
+  }
+
+  @media (min-width: 1024px) {
+    .bar {
+    }
+  }
+}
+
+/* Exceptions: */
+@charset "UTF-8";
+@layer foo, bar, baz;
+@layer foo, bar, baz; /* Will be deduped */
+@custom-media --modern (color), (hover);
+@namespace 'http://www.w3.org/1999/xhtml';
+@import url('https://fonts.googleapis.com/css2?family=Cedarville+Cursive&display=swap');"##)?
+    assert got == r##"
+@charset "UTF-8";
+@layer foo, bar, baz;
+@custom-media --modern (color), (hover);
+@namespace 'http://www.w3.org/1999/xhtml';
+@import url('https://fonts.googleapis.com/css2?family=Cedarville+Cursive&display=swap');
+"##
+}
+
+test "nesting: should not emit exact duplicate declarations in the same rule" {
+    let got = nst_optimize_ast(r##".foo {
+  color: red;
+  .bar {
+    color: green;
+    color: blue;
+    color: green;
+  }
+  color: red;
+}
+.foo {
+  color: red;
+  & {
+    color: green;
+    & {
+      color: red;
+      color: green;
+      color: blue;
+    }
+    color: red;
+  }
+  background: blue;
+  .bar {
+    color: green;
+    color: blue;
+    color: green;
+  }
+  caret-color: orange;
+}"##)?
+    assert got == r##"
+.foo {
+  .bar {
+    color: green;
+    color: blue;
+    color: green;
+  }
+  color: red;
+  & {
+    color: green;
+    & {
+      color: red;
+      color: green;
+      color: blue;
+    }
+    color: red;
+  }
+  background: blue;
+  .bar {
+    color: green;
+    color: blue;
+    color: green;
+  }
+  caret-color: orange;
+}
+"##
+}
+
+test "nesting: a variant's context in a rule with declarations and a context without a source" {
+    // `allows the placement of context nodes`, without `optimizeAst` dropping the contexts
+    let ast: Vec<tailwind.Node> = [
+        tailwind.style_rule(".foo", [tailwind.decl("color", "red")]),
+        tailwind.Node.Context { source: "", nodes: [
+            tailwind.style_rule(".bar", [tailwind.decl("color", "blue"), tailwind.style_rule(".baz", [tailwind.decl("color", "green")])]),
+        ] },
+    ]
+    assert nst_pretty(tailwind.to_css(tailwind.handle_nesting(ast))) == "\n.foo {\n  color: red;\n}\n.bar {\n  color: blue;\n  .baz {\n    color: green;\n  }\n}\n"
+}
+
+test "nesting: uses the descendant combinator by default" {
+    assert expect_nesting(r##".a {
+  element {
+    --x: 1;
+  }
+  .class {
+    --x: 2;
+  }
+  #id {
+    --x: 3;
+  }
+  :pseudo-class {
+    --x: 4;
+  }
+  ::pseudo-element {
+    --x: 5;
+  }
+  [attribute] {
+    --x: 6;
+  }
+  * {
+    --x: 7;
+  }
+}"##, r##"
+.a element {
+  --x: 1;
+}
+.a .class {
+  --x: 2;
+}
+.a #id {
+  --x: 3;
+}
+.a :pseudo-class {
+  --x: 4;
+}
+.a ::pseudo-element {
+  --x: 5;
+}
+.a [attribute] {
+  --x: 6;
+}
+.a * {
+  --x: 7;
+}
+"##)?
+}
+
+test "nesting: should be possible to change the combinator" {
+    assert expect_nesting(r##".a {
+  + .b {
+    --x: 1;
+  }
+  > .c {
+    --x: 2;
+  }
+  ~ .d {
+    --x: 3;
+  }
+}"##, r##"
+.a + .b {
+  --x: 1;
+}
+.a > .c {
+  --x: 2;
+}
+.a ~ .d {
+  --x: 3;
+}
+"##)?
+}
+
+test "nesting: should replace the first rule, that contains `&` with `:scope`" {
+    assert expect_nesting(r##"/* Standalone */
+& {
+  --x: 1;
+}
+
+/* In an at-rule */
+@supports (--y: 1) {
+  & {
+    --x: 2;
+  }
+}
+
+/* With :is(…) */
+:is(&) {
+  --x: 3;
+}
+
+/* In an at-rule, with :is(…) */
+@supports (--y: 2) {
+  :is(&) {
+    --x: 4;
+  }
+}
+
+/* With multiple selectors */
+&,
+.a {
+  --x: 5;
+}
+
+/* With multiple selectors + :is(…) */
+:is(&),
+.b {
+  --x: 6;
+}
+
+/* With multiple selectors in an at-rule */
+@supports (--y: 3) {
+  &,
+  .c {
+    --x: 7;
+  }
+}
+
+/* With multiple selectors in an at-rule + :is(…) */
+@supports (--y: 4) {
+  :is(&),
+  .d {
+    --x: 8;
+  }
+}"##, r##"
+:scope {
+  --x: 1;
+}
+@supports (--y: 1) {
+  :scope {
+    --x: 2;
+  }
+}
+:is(:scope) {
+  --x: 3;
+}
+@supports (--y: 2) {
+  :is(:scope) {
+    --x: 4;
+  }
+}
+:scope, .a {
+  --x: 5;
+}
+:is(:scope), .b {
+  --x: 6;
+}
+@supports (--y: 3) {
+  :scope, .c {
+    --x: 7;
+  }
+}
+@supports (--y: 4) {
+  :is(:scope), .d {
+    --x: 8;
+  }
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` to explicitly match the parent" {
+    assert expect_nesting(r##".a {
+  & + .b {
+    --x: 1;
+  }
+  & > .c {
+    --x: 2;
+  }
+  & ~ .d {
+    --x: 3;
+  }
+}"##, r##"
+.a + .b {
+  --x: 1;
+}
+.a > .c {
+  --x: 2;
+}
+.a ~ .d {
+  --x: 3;
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` in a different location" {
+    assert expect_nesting(r##".a {
+  .b & {
+    --x: 1;
+  }
+  .c + & {
+    --x: 2;
+  }
+  .d > & {
+    --x: 3;
+  }
+  .e ~ & {
+    --x: 4;
+  }
+}"##, r##"
+.b .a {
+  --x: 1;
+}
+.c + .a {
+  --x: 2;
+}
+.d > .a {
+  --x: 3;
+}
+.e ~ .a {
+  --x: 4;
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` on its own" {
+    assert expect_nesting(r##".a {
+  & {
+    --x: 1;
+  }
+}"##, r##"
+.a {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` nested in `:is(…)`" {
+    assert expect_nesting(r##".a {
+  :is(&) {
+    --x: 1;
+  }
+  :is(:is(:is(&))) {
+    --x: 2;
+  }
+}"##, r##"
+:is(.a) {
+  --x: 1;
+}
+:is(:is(:is(.a))) {
+  --x: 2;
+}
+"##)?
+}
+
+test "nesting: should be possible to handle nesting with a parent selector list" {
+    assert expect_nesting(r##".a,
+.b {
+  .c,
+  .d & {
+    --x: 1;
+    &:hover {
+      --x: 2;
+    }
+  }
+}"##, r##"
+:is(.a, .b) .c, .d :is(.a, .b) {
+  --x: 1;
+  &:hover {
+    --x: 2;
+  }
+}
+"##)?
+}
+
+test "nesting: should not replace `\\&`" {
+    assert expect_nesting(r##".a {
+  .b-\& {
+    --x: 1;
+  }
+}"##, r##"
+.a .b-\& {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: should not replace `&` as part of a string" {
+    assert expect_nesting(r##".a {
+  [data-b='c&d'] {
+    --x: 1;
+  }
+}"##, r##"
+.a [data-b='c&d'] {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: nested selectors" {
+    assert expect_nested_selector(r##"element"##, r##"&element"##, r##":is(element)element"##)?
+    assert expect_nested_selector(r##"element"##, r##"element&"##, r##"element:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&.class"##, r##"element.class"##)?
+    assert expect_nested_selector(r##"element"##, r##".class&"##, r##".class:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&#id"##, r##"element#id"##)?
+    assert expect_nested_selector(r##"element"##, r##"#id&"##, r##"#id:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&:hover"##, r##"element:hover"##)?
+    assert expect_nested_selector(r##"element"##, r##":hover&"##, r##":hover:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&::before"##, r##"element::before"##)?
+    assert expect_nested_selector(r##"element"##, r##"::before&"##, r##"::before:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&:not(.x)"##, r##"element:not(.x)"##)?
+    assert expect_nested_selector(r##"element"##, r##":not(.x)&"##, r##":not(.x):is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&[attribute]"##, r##"element[attribute]"##)?
+    assert expect_nested_selector(r##"element"##, r##"[attribute]&"##, r##"[attribute]:is(element)"##)?
+    assert expect_nested_selector(r##"element"##, r##"&*"##, r##":is(element)*"##)?
+    assert expect_nested_selector(r##"element"##, r##"*&"##, r##"element"##)?
+    assert expect_nested_selector(r##".class"##, r##"&element"##, r##":is(.class)element"##)?
+    assert expect_nested_selector(r##".class"##, r##"element&"##, r##"element.class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&.class"##, r##".class.class"##)?
+    assert expect_nested_selector(r##".class"##, r##".class&"##, r##".class.class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&#id"##, r##".class#id"##)?
+    assert expect_nested_selector(r##".class"##, r##"#id&"##, r##"#id.class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&:hover"##, r##".class:hover"##)?
+    assert expect_nested_selector(r##".class"##, r##":hover&"##, r##":hover.class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&::before"##, r##".class::before"##)?
+    assert expect_nested_selector(r##".class"##, r##"::before&"##, r##"::before.class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&:not(.x)"##, r##".class:not(.x)"##)?
+    assert expect_nested_selector(r##".class"##, r##":not(.x)&"##, r##":not(.x).class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&[attribute]"##, r##".class[attribute]"##)?
+    assert expect_nested_selector(r##".class"##, r##"[attribute]&"##, r##"[attribute].class"##)?
+    assert expect_nested_selector(r##".class"##, r##"&*"##, r##":is(.class)*"##)?
+    assert expect_nested_selector(r##".class"##, r##"*&"##, r##".class"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&element"##, r##":is(#id)element"##)?
+    assert expect_nested_selector(r##"#id"##, r##"element&"##, r##"element#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&.class"##, r##"#id.class"##)?
+    assert expect_nested_selector(r##"#id"##, r##".class&"##, r##".class#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&#id"##, r##"#id#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"#id&"##, r##"#id#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&:hover"##, r##"#id:hover"##)?
+    assert expect_nested_selector(r##"#id"##, r##":hover&"##, r##":hover#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&::before"##, r##"#id::before"##)?
+    assert expect_nested_selector(r##"#id"##, r##"::before&"##, r##"::before#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&:not(.x)"##, r##"#id:not(.x)"##)?
+    assert expect_nested_selector(r##"#id"##, r##":not(.x)&"##, r##":not(.x)#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&[attribute]"##, r##"#id[attribute]"##)?
+    assert expect_nested_selector(r##"#id"##, r##"[attribute]&"##, r##"[attribute]#id"##)?
+    assert expect_nested_selector(r##"#id"##, r##"&*"##, r##":is(#id)*"##)?
+    assert expect_nested_selector(r##"#id"##, r##"*&"##, r##"#id"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&element"##, r##":is(:hover)element"##)?
+    assert expect_nested_selector(r##":hover"##, r##"element&"##, r##"element:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&.class"##, r##":hover.class"##)?
+    assert expect_nested_selector(r##":hover"##, r##".class&"##, r##".class:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&#id"##, r##":hover#id"##)?
+    assert expect_nested_selector(r##":hover"##, r##"#id&"##, r##"#id:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&:hover"##, r##":hover:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##":hover&"##, r##":hover:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&::before"##, r##":hover::before"##)?
+    assert expect_nested_selector(r##":hover"##, r##"::before&"##, r##"::before:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&:not(.x)"##, r##":hover:not(.x)"##)?
+    assert expect_nested_selector(r##":hover"##, r##":not(.x)&"##, r##":not(.x):hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&[attribute]"##, r##":hover[attribute]"##)?
+    assert expect_nested_selector(r##":hover"##, r##"[attribute]&"##, r##"[attribute]:hover"##)?
+    assert expect_nested_selector(r##":hover"##, r##"&*"##, r##":is(:hover)*"##)?
+    assert expect_nested_selector(r##":hover"##, r##"*&"##, r##":hover"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&element"##, r##":is(::before)element"##)?
+    assert expect_nested_selector(r##"::before"##, r##"element&"##, r##"element::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&.class"##, r##"::before.class"##)?
+    assert expect_nested_selector(r##"::before"##, r##".class&"##, r##".class::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&#id"##, r##"::before#id"##)?
+    assert expect_nested_selector(r##"::before"##, r##"#id&"##, r##"#id::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&:hover"##, r##"::before:hover"##)?
+    assert expect_nested_selector(r##"::before"##, r##":hover&"##, r##":hover::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&::before"##, r##"::before::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"::before&"##, r##"::before::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&:not(.x)"##, r##"::before:not(.x)"##)?
+    assert expect_nested_selector(r##"::before"##, r##":not(.x)&"##, r##":not(.x)::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&[attribute]"##, r##"::before[attribute]"##)?
+    assert expect_nested_selector(r##"::before"##, r##"[attribute]&"##, r##"[attribute]::before"##)?
+    assert expect_nested_selector(r##"::before"##, r##"&*"##, r##":is(::before)*"##)?
+    assert expect_nested_selector(r##"::before"##, r##"*&"##, r##"::before"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&element"##, r##":is(:not(.x))element"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"element&"##, r##"element:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&.class"##, r##":not(.x).class"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##".class&"##, r##".class:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&#id"##, r##":not(.x)#id"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"#id&"##, r##"#id:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&:hover"##, r##":not(.x):hover"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##":hover&"##, r##":hover:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&::before"##, r##":not(.x)::before"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"::before&"##, r##"::before:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&:not(.x)"##, r##":not(.x):not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##":not(.x)&"##, r##":not(.x):not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&[attribute]"##, r##":not(.x)[attribute]"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"[attribute]&"##, r##"[attribute]:not(.x)"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"&*"##, r##":is(:not(.x))*"##)?
+    assert expect_nested_selector(r##":not(.x)"##, r##"*&"##, r##":not(.x)"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&element"##, r##":is([attribute])element"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"element&"##, r##"element[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&.class"##, r##"[attribute].class"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##".class&"##, r##".class[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&#id"##, r##"[attribute]#id"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"#id&"##, r##"#id[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&:hover"##, r##"[attribute]:hover"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##":hover&"##, r##":hover[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&::before"##, r##"[attribute]::before"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"::before&"##, r##"::before[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&:not(.x)"##, r##"[attribute]:not(.x)"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##":not(.x)&"##, r##":not(.x)[attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&[attribute]"##, r##"[attribute][attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"[attribute]&"##, r##"[attribute][attribute]"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"&*"##, r##":is([attribute])*"##)?
+    assert expect_nested_selector(r##"[attribute]"##, r##"*&"##, r##"[attribute]"##)?
+    assert expect_nested_selector(r##"*"##, r##"&element"##, r##":is(*)element"##)?
+    assert expect_nested_selector(r##"*"##, r##"element&"##, r##"element:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&.class"##, r##".class"##)?
+    assert expect_nested_selector(r##"*"##, r##".class&"##, r##".class:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&#id"##, r##"#id"##)?
+    assert expect_nested_selector(r##"*"##, r##"#id&"##, r##"#id:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&:hover"##, r##":hover"##)?
+    assert expect_nested_selector(r##"*"##, r##":hover&"##, r##":hover:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&::before"##, r##"::before"##)?
+    assert expect_nested_selector(r##"*"##, r##"::before&"##, r##"::before:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&:not(.x)"##, r##":not(.x)"##)?
+    assert expect_nested_selector(r##"*"##, r##":not(.x)&"##, r##":not(.x):is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&[attribute]"##, r##"[attribute]"##)?
+    assert expect_nested_selector(r##"*"##, r##"[attribute]&"##, r##"[attribute]:is(*)"##)?
+    assert expect_nested_selector(r##"*"##, r##"&*"##, r##":is(*)*"##)?
+    assert expect_nested_selector(r##"*"##, r##"*&"##, r##"*"##)?
+    assert expect_nested_selector(r##"&"##, r##"&element"##, r##":is(:scope)element"##)?
+    assert expect_nested_selector(r##"&"##, r##"element&"##, r##"element:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&.class"##, r##":scope.class"##)?
+    assert expect_nested_selector(r##"&"##, r##".class&"##, r##".class:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&#id"##, r##":scope#id"##)?
+    assert expect_nested_selector(r##"&"##, r##"#id&"##, r##"#id:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&:hover"##, r##":scope:hover"##)?
+    assert expect_nested_selector(r##"&"##, r##":hover&"##, r##":hover:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&::before"##, r##":scope::before"##)?
+    assert expect_nested_selector(r##"&"##, r##"::before&"##, r##"::before:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&:not(.x)"##, r##":scope:not(.x)"##)?
+    assert expect_nested_selector(r##"&"##, r##":not(.x)&"##, r##":not(.x):scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&[attribute]"##, r##":scope[attribute]"##)?
+    assert expect_nested_selector(r##"&"##, r##"[attribute]&"##, r##"[attribute]:scope"##)?
+    assert expect_nested_selector(r##"&"##, r##"&*"##, r##":is(:scope)*"##)?
+    assert expect_nested_selector(r##"&"##, r##"*&"##, r##":scope"##)?
+}
+
+test "nesting: should not remove the `*` namespace from namespaced selectors" {
+    assert expect_nesting(r##".a {
+  & *|div {
+    color: red;
+  }
+}"##, r##"
+.a *|div {
+  color: red;
+}
+"##)?
+}
+
+test "nesting: multiple selectors in the list are relative to the parent" {
+    assert expect_nesting(r##".a,
+.b {
+  --x: 1;
+  + .c {
+    --x: 2;
+  }
+  &.d {
+    --x: 3;
+  }
+}"##, r##"
+.a, .b {
+  --x: 1;
+  + .c {
+    --x: 2;
+  }
+  &.d {
+    --x: 3;
+  }
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` multiple times" {
+    assert expect_nesting(r##".a {
+  & .b & .c & .d {
+    --x: 1;
+  }
+}"##, r##"
+.a .b .a .c .a .d {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` multiple times in a row" {
+    assert expect_nesting(r##".a {
+  &&& {
+    --x: 1;
+  }
+}"##, r##"
+.a.a.a {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: should be possible to use `&` inside a selector" {
+    assert expect_nesting(r##".a {
+  :not(&) {
+    --x: 1;
+  }
+}"##, r##"
+:not(.a) {
+  --x: 1;
+}
+"##)?
+}
+
+test "nesting: should be possible to use deeply nested CSS" {
+    assert expect_nesting(r##".a,
+.b {
+  --x: 1;
+
+  .c & {
+    --x: 2;
+
+    &:hover,
+    &:focus {
+      --x: 3;
+      .d {
+        --x: 4;
+      }
+    }
+  }
+}"##, r##"
+.a, .b {
+  --x: 1;
+  .c & {
+    --x: 2;
+    &:hover, &:focus {
+      --x: 3;
+      .d {
+        --x: 4;
+      }
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should properly split rules to guarantee specificity" {
+    assert expect_nesting(r##".a {
+  --before: 1;
+  &:hover {
+    --inside: 1;
+  }
+  --after: 1;
+}"##, r##"
+.a {
+  --before: 1;
+  &:hover {
+    --inside: 1;
+  }
+  --after: 1;
+}
+"##)?
+}
+
+test "nesting: should optimize nested selectors" {
+    assert expect_nested_selector(r##"div"##, r##"&"##, r##"div"##)?
+    assert expect_nested_selector(r##"div"##, r##"[before]&"##, r##"[before]:is(div)"##)?
+    assert expect_nested_selector(r##"div"##, r##"&[after]"##, r##"div[after]"##)?
+    assert expect_nested_selector(r##"div"##, r##"[before]&[after]"##, r##"[before]:is(div)[after]"##)?
+    assert expect_nested_selector(r##"div"##, r##"[before] &"##, r##"[before] div"##)?
+    assert expect_nested_selector(r##"div"##, r##"& [after]"##, r##"div [after]"##)?
+    assert expect_nested_selector(r##"div"##, r##"[before] & [after]"##, r##"[before] div [after]"##)?
+    assert expect_nested_selector(r##".parent"##, r##"&"##, r##".parent"##)?
+    assert expect_nested_selector(r##".parent"##, r##"[before]&"##, r##"[before].parent"##)?
+    assert expect_nested_selector(r##".parent"##, r##"&[after]"##, r##".parent[after]"##)?
+    assert expect_nested_selector(r##".parent"##, r##"[before]&[after]"##, r##"[before].parent[after]"##)?
+    assert expect_nested_selector(r##".parent"##, r##"[before] &"##, r##"[before] .parent"##)?
+    assert expect_nested_selector(r##".parent"##, r##"& [after]"##, r##".parent [after]"##)?
+    assert expect_nested_selector(r##".parent"##, r##"[before] & [after]"##, r##"[before] .parent [after]"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"&"##, r##".a > .b"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"[before]&"##, r##"[before]:is(.a > .b)"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"&[after]"##, r##".a > .b[after]"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"[before]&[after]"##, r##"[before]:is(.a > .b)[after]"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"[before] &"##, r##"[before] :is(.a > .b)"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"& [after]"##, r##".a > .b [after]"##)?
+    assert expect_nested_selector(r##".a > .b"##, r##"[before] & [after]"##, r##"[before] :is(.a > .b) [after]"##)?
+}
+
+test "nesting: should hoist at-rules" {
+    assert expect_nesting(r##"@layer utilities {
+  .a,
+  .b {
+    @media (print) {
+      --x: 1;
+      .c {
+        @media (min-width: 123px) {
+          --x: 2;
+        }
+      }
+    }
+  }
+  .d {
+    @media (print) {
+      @media (min-width: 123px) {
+        --x: 3;
+      }
+    }
+  }
+}
+@property --foo {
+  syntax: '*';
+}
+@layer utilities {
+  .e {
+    @media (print) {
+      --x: 4;
+    }
+  }
+}"##, r##"
+@layer utilities {
+  @media (print) {
+    .a, .b {
+      --x: 1;
+    }
+    @media (min-width: 123px) {
+      :is(.a, .b) .c {
+        --x: 2;
+      }
+      .d {
+        --x: 3;
+      }
+    }
+  }
+}
+@property --foo {
+  syntax: '*';
+}
+@layer utilities {
+  @media (print) {
+    .e {
+      --x: 4;
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should hoist `@scope` at-rules" {
+    assert expect_nesting(r##"@layer utilities {
+  .parent {
+    @in-variant {
+      @scope (.from) to (.to) {
+        --x: 1;
+      }
+    }
+  }
+}"##, r##"
+@layer utilities {
+  @scope (.from) to (.to) {
+    .parent {
+      --x: 1;
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should hoist `@scope` at-rules, even when sibling declarations are present" {
+    assert expect_nesting(r##"@layer utilities {
+  .parent {
+    --x: 1;
+    @in-variant {
+      @scope (.from) {
+        .inside {
+          --y: 2;
+        }
+      }
+    }
+  }
+}"##, r##"
+@layer utilities {
+  .parent {
+    --x: 1;
+  }
+  @scope (.from) {
+    .parent .inside {
+      --y: 2;
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should resolve `&` in the `@scope` prelude when hoisting" {
+    assert expect_nesting(r##".parent {
+  @scope (& > .scope) to (& .limit) {
+    .content {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.parent > .scope) to (:where(:scope) .limit) {
+  .content {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent-a,
+.parent-b {
+  @scope (& > .from) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (:is(.parent-a, .parent-b) > .from) {
+  .inside {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent {
+  @scope to (& .to) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope to (:where(:scope) .to) {
+  .parent .inside {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##"main {
+  @scope (.card&) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.card:is(main)) {
+  .inside {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##".a .b {
+  @scope (& > .from) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.a .b > .from) {
+  .inside {
+    --x: 1;
+  }
+}
+"##)?
+}
+
+test "nesting: should wrap bare declarations inside `@scope` in a `&` rule" {
+    assert expect_nesting(r##"@scope (.from) to (.to) {
+  --x: 1;
+}"##, r##"
+@scope (.from) to (.to) {
+  :where(:scope) {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent {
+  @in-variant {
+    @scope (.from) {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.from) {
+  .parent {
+    --x: 1;
+  }
+}
+"##)?
+}
+
+test "nesting: should replace `&` with `:where(:scope)` for rules directly inside `@scope`" {
+    assert expect_nesting(r##"@scope (.from) {
+  & > p {
+    --x: 1;
+  }
+}"##, r##"
+@scope (.from) {
+  :where(:scope) > p {
+    --x: 1;
+  }
+}
+"##)?
+}
+
+test "nesting: should handle `&` deeply nested in `@scope` as normal references to a parent" {
+    assert expect_nesting(r##"@scope (.from) {
+  &,
+  .inside {
+    --x: 1;
+
+    &:hover {
+      --x: 2;
+    }
+
+    &:focus {
+      --x: 3;
+    }
+  }
+}"##, r##"
+@scope (.from) {
+  :where(:scope), .inside {
+    --x: 1;
+    &:hover {
+      --x: 2;
+    }
+    &:focus {
+      --x: 3;
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should compile user-authored `@scope` rules with their native CSS nesting semantics" {
+    assert expect_nesting(r##".parent {
+  @scope (.from) to (.to) {
+    .inside {
+      --x: 1;
+    }
+
+    & > .child {
+      --x: 2;
+    }
+  }
+}"##, r##"
+@scope (.parent .from) to (.to) {
+  .inside {
+    --x: 1;
+  }
+  :where(:scope) > .child {
+    --x: 2;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent {
+  @scope (.from &) to (.to) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.from .parent) to (.to) {
+  .inside {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent {
+  @scope (.from) {
+    --x: 1;
+  }
+}"##, r##"
+@scope (.parent .from) {
+  :where(:scope) {
+    --x: 1;
+  }
+}
+"##)?
+    assert expect_nesting(r##"@scope (.from) to (.to) {
+  --x: 1;
+
+  .inside {
+    --x: 2;
+  }
+}"##, r##"
+@scope (.from) to (.to) {
+  :where(:scope) {
+    --x: 1;
+  }
+  .inside {
+    --x: 2;
+  }
+}
+"##)?
+    assert expect_nesting(r##".parent {
+  @scope (.a, & > .b) {
+    .inside {
+      --x: 1;
+    }
+  }
+}"##, r##"
+@scope (.parent .a, .parent > .b) {
+  .inside {
+    --x: 1;
+  }
+}
+"##)?
+}
+
+test "nesting: should leave `@property` and `@apply` alone" {
+    assert expect_nesting(r##".foo {
+  .bar {
+    @apply text-red-500 hover:text-red-600;
+  }
+}
+
+.baz {
+  @property --tw-content {
+    syntax: '*';
+    initial-value: '';
+    inherits: false;
+  }
+
+  @property --tw-border-spacing-x {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0;
+  }
+}"##, r##"
+.foo .bar {
+  @apply text-red-500 hover:text-red-600;
+}
+.baz {
+  @property --tw-content {
+    syntax: '*';
+    initial-value: '';
+    inherits: false;
+  }
+  @property --tw-border-spacing-x {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0;
+  }
+}
+"##)?
+}
+
+test "nesting: should merge a body-less @layer with an @layer with the same name that has a body" {
+    assert expect_nesting(r##"@layer a;
+
+@layer a {
+  @layer b {
+    .x {
+      color: red;
+    }
+  }
+}"##, r##"
+@layer a {
+  @layer b {
+    .x {
+      color: red;
+    }
+  }
+}
+"##)?
+}
+
+test "nesting: should not get rid of `:is(…)` when the compound selector is part of a complex selector" {
+    assert expect_nesting(r##".foo .bar {
+  .system &:focus {
+    --x: 1;
+  }
+}
+.foo:hover {
+  .system &:focus {
+    --x: 2;
+  }
+}"##, r##"
+.system :is(.foo .bar):focus {
+  --x: 1;
+}
+.system .foo:hover:focus {
+  --x: 2;
+}
+"##)?
+}
+
+test "nesting: should drop nested rules that put a combinator after a pseudo-element" {
+    assert expect_nesting(r##".a::selection {
+  & > * {
+    --x: 1;
+  }
+  & .b,
+  & + .c,
+  & ~ .d {
+    --x: 2;
+  }
+}
+.a ::marker {
+  & > * {
+    --x: 3;
+  }
+}
+.a:before {
+  & > * {
+    --x: 4;
+  }
+}
+.a::part(foo) {
+  & > * {
+    --x: 5;
+  }
+}
+.a::backdrop {
+  :where(& > :not(:last-child)) {
+    --x: 6;
+  }
+}
+.a::-webkit-details-marker {
+  & > * {
+    --x: 7;
+  }
+}
+.a::view-transition-old(root) {
+  & > * {
+    --x: 8;
+  }
+}"##, r##""##)?
+}
+
+test "nesting: should only drop the selectors in a list that put a combinator after a pseudo-element" {
+    assert expect_nesting(r##".a::before,
+.b {
+  & > * {
+    --x: 1;
+  }
+}
+.c::after {
+  & > *,
+  &:hover {
+    --x: 2;
+  }
+}
+.d::backdrop {
+  :where(& > *, .e) {
+    --x: 3;
+  }
+}"##, r##"
+:is(.a::before, .b) > * {
+  --x: 1;
+}
+.c::after:hover {
+  --x: 2;
+}
+:where(.d::backdrop > *, .e) {
+  --x: 3;
+}
+"##)?
+}
+
+test "nesting: should keep nested rules that put a combinator before a pseudo-element or after a pseudo-class" {
+    assert expect_nesting(r##".a::before {
+  &:hover {
+    --x: 1;
+  }
+}
+.b:first-child {
+  & > * {
+    --x: 2;
+  }
+}
+.c {
+  & > ::before {
+    --x: 3;
+  }
+}
+.d::selection > * {
+  --x: 4;
+}"##, r##"
+.a::before:hover {
+  --x: 1;
+}
+.b:first-child > * {
+  --x: 2;
+}
+.c > ::before {
+  --x: 3;
+}
+.d::selection > * {
+  --x: 4;
+}
+"##)?
+}
+
+test "nesting: should keep nested rules inside a dropped rule that can still match" {
+    assert expect_nesting(r##".a::selection {
+  :where(& > *) {
+    --x: 1;
+    :is(&, .b) {
+      --x: 2;
+    }
+    &:hover {
+      --x: 3;
+    }
+    @media (width >= 40rem) {
+      --x: 4;
+      :is(&, .c) {
+        --x: 5;
+      }
+    }
+  }
+}"##, r##"
+:is(:is(:where(.a::selection > *)), .b) {
+  --x: 2;
+}
+@media (width >= 40rem) {
+  :is(:is(:where(.a::selection > *)), .c) {
+    --x: 5;
+  }
+}
+"##)?
+}
+
+test "nesting: should drop at-rules inside a dropped rule that can never match" {
+    assert expect_nesting(r##".a::selection {
+  & > * {
+    @font-face {
+      font-family: 'A';
+    }
+    @property --x {
+      syntax: '*';
+      inherits: false;
+    }
+    @scope (.from) {
+      color: red;
+    }
+    @media (width >= 40rem) {
+      :is(&, .b) {
+        --x: 1;
+      }
+    }
+  }
+}"##, r##"
+@media (width >= 40rem) {
+  :is(:is(.a::selection > *), .b) {
+    --x: 1;
+  }
+}
+"##)?
+}
+
+test "nesting: should keep `@layer` inside a dropped rule that can never match" {
+    assert expect_nesting(r##".a::selection {
+  & > * {
+    @layer base, utilities;
+    @layer components {
+      --x: 1;
+      :is(&, .b) {
+        --x: 2;
+      }
+    }
+  }
+}"##, r##"
+@layer base, utilities;
+@layer components {
+  :is(:is(.a::selection > *), .b) {
+    --x: 2;
+  }
+}
+"##)?
+}
+
+test "nesting: should drop an `@scope` inside a dropped rule when its scope can never match" {
+    assert expect_nesting(r##".a::selection {
+  & > * {
+    @scope (.x) {
+      .y {
+        --x: 1;
+      }
+    }
+    @scope (.x) {
+      :is(&, .fallback) {
+        --x: 2;
+      }
+    }
+  }
+}"##, r##""##)?
+}
+
+test "nesting: should keep an `@scope` inside a dropped rule when its scope can still match" {
+    assert expect_nesting(r##".a::selection {
+  & > * {
+    @scope (:is(&, .fallback)) {
+      .y {
+        --x: 1;
+      }
+    }
+    @in-variant {
+      @scope (.x) {
+        :is(&, .fallback) {
+          --x: 2;
+        }
+        --x: 3;
+      }
+    }
+  }
+}"##, r##"
+@scope (:is(:is(.a::selection > *), .fallback)) {
+  .y {
+    --x: 1;
+  }
+}
+@scope (.x) {
+  :is(:is(.a::selection > *), .fallback) {
+    --x: 2;
+  }
+}
+"##)?
+}
+
+test "nesting: should keep nested rules that put a combinator after an unknown pseudo-element" {
+    assert expect_nesting(r##".a {
+  ::ng-deep .b {
+    --x: 1;
+  }
+}
+:host {
+  & ::ng-deep > .c {
+    --x: 2;
+  }
+}
+.d {
+  & ::v-deep .e {
+    --x: 3;
+  }
+}
+.f {
+  ::deep .g {
+    --x: 4;
+  }
+}
+.h::unknown {
+  & > * {
+    --x: 5;
+  }
+}"##, r##"
+.a ::ng-deep .b {
+  --x: 1;
+}
+:host ::ng-deep > .c {
+  --x: 2;
+}
+.d ::v-deep .e {
+  --x: 3;
+}
+.f ::deep .g {
+  --x: 4;
+}
+.h::unknown > * {
+  --x: 5;
+}
+"##)?
+}
+
+test "nesting: should not dedupe adjacent at-rules with the same prelude but different bodies" {
+    assert expect_nesting(r##"@font-face {
+  font-family: 'A';
+  src: url('/fonts/a.woff2');
+}
+
+@font-face {
+  font-family: 'B';
+  src: url('/fonts/b.woff2');
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}"##, r##"
+@font-face {
+  font-family: 'A';
+  src: url('/fonts/a.woff2');
+}
+@font-face {
+  font-family: 'B';
+  src: url('/fonts/b.woff2');
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+"##)?
+}

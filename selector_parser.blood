@@ -1,0 +1,295 @@
+/// Tailwind's selector parser (`selector-parser.ts`): a selector as lists, complex and compound
+/// selectors, combinators, simple selectors and pseudo-class functions.
+namespace tailwind
+
+/// A part of a selector.
+pub enum tailwind.SelectorNode {
+    /// `a, b`
+    List { nodes: Vec<tailwind.SelectorNode> },
+    /// ` `, `>`, `+` or `~` between the parts of a complex selector.
+    Combinator { value: str },
+    /// `a > b`: parts with combinators between them.
+    Complex { nodes: Vec<tailwind.SelectorNode> },
+    /// `a.b:c`: parts with nothing between them.
+    Compound { nodes: Vec<tailwind.SelectorNode> },
+    /// `.a`, `#a`, `:hover`, `::before`, `[a=b]`, `&`, `*`, `div`
+    Selector { value: str },
+    /// `:not(nodes)`; a function that doesn't take selectors holds one `Value`.
+    Function { value: str, nodes: Vec<tailwind.SelectorNode> },
+    /// What a function that doesn't take selectors has in its parentheses: `2n + 1`.
+    Value { value: str },
+}
+
+/// Whether `node` is the universal selector, `*`.
+pub fn tailwind.is_universal_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with("*") }
+
+/// Whether `node` is the nesting selector, `&`.
+pub fn tailwind.is_nesting_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with("&") }
+
+/// Whether `node` is a class selector, `.a`.
+pub fn tailwind.is_class_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with(".") }
+
+/// Whether `node` is an ID selector, `#a`.
+pub fn tailwind.is_id_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with("#") }
+
+/// Whether `node` is a pseudo-class or pseudo-element selector without arguments, `:a`.
+pub fn tailwind.is_pseudo_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with(":") }
+
+/// Whether `node` is a pseudo-element: `::a`, or one of CSS 1 and 2's that browsers still accept
+/// with a single colon (`:before`, `:after`, `:first-line`, `:first-letter`).
+pub fn tailwind.is_pseudo_element(node: tailwind.SelectorNode) -> bool {
+    let value = match node {
+        .Selector { value } => value.clone(),
+        .Function { value, .. } => value.clone(),
+        _ => return false,
+    }
+    value.starts_with("::") || tailwind.one_of(std.text.ascii_lower_str(value), [":before", ":after", ":first-line", ":first-letter"])
+}
+
+/// Whether `node` is an attribute selector, `[a]`.
+pub fn tailwind.is_attribute_selector(node: tailwind.SelectorNode) -> bool { node is .Selector { value } && value.starts_with("[") }
+
+/// Whether `node` is a type selector, `div`: a simple selector that's none of the others. It isn't
+/// checked further.
+pub fn tailwind.is_type_selector(node: tailwind.SelectorNode) -> bool {
+    let .Selector { value } = node else { return false }
+    if value.is_empty() { return true }
+    let c = value.byte(0)
+    !(c == '*' || c == '&' || c == '.' || c == '#' || c == ':' || c == '[')
+}
+
+/// The selector as CSS: `, ` between a list's selectors and spaces around combinators, or
+/// neither when `minify`.
+pub fn tailwind.selector_to_css(ast: Vec<tailwind.SelectorNode>, minify: bool) -> str {
+    let out = ""
+    for n in ast { sp_write(mut out, n, minify) }
+    out
+}
+
+priv fn sp_write(mut out: str, node: tailwind.SelectorNode, minify: bool) {
+    match node {
+        .Selector { value } => out.push(value),
+        .Value { value } => out.push(value),
+        .Combinator { value } => {
+            if minify || value == " " { out.push(value) } else { out.push(" ${value} ") }
+        },
+        .Function { value, nodes } => {
+            out.push(value)
+            out.push("(")
+            for c in nodes { sp_write(mut out, c, minify) }
+            out.push(")")
+        },
+        .Complex { nodes } => { for c in nodes { sp_write(mut out, c, minify) } },
+        .Compound { nodes } => { for c in nodes { sp_write(mut out, c, minify) } },
+        .List { nodes } => {
+            for i in 0..nodes.len() {
+                if i > 0 { out.push(if minify { "," } else { ", " }) }
+                sp_write(mut out, nodes[i], minify)
+            }
+        },
+    }
+}
+
+/// What the parser is filling: the top level, or the selectors in a function's parentheses.
+priv struct SpFrame {
+    /// The function's name; empty at the top level.
+    name: str
+    /// The list's selectors so far, once there's a `,`.
+    list: Option<Vec<tailwind.SelectorNode>>
+    /// The nodes of the selector being read.
+    target: Vec<tailwind.SelectorNode>
+    /// Whether `target` has a combinator.
+    combinator: bool
+}
+
+/// The nodes of the selector being read as one: itself, or a complex or compound selector.
+priv fn sp_current(move nodes: Vec<tailwind.SelectorNode>, combinator: bool) -> tailwind.SelectorNode {
+    if nodes.len() == 1 { return nodes[0].clone() }
+    if combinator { return tailwind.SelectorNode.Complex { nodes } }
+    tailwind.SelectorNode.Compound { nodes }
+}
+
+/// `node` added to `target`: to the compound selector at its end, or with the simple selector at
+/// its end as a new compound selector.
+priv fn sp_append(mut target: Vec<tailwind.SelectorNode>, move node: tailwind.SelectorNode) {
+    if target.is_empty() { target.push(move node); return }
+    let last = target.len() - 1
+    match target[last] {
+        .Compound { nodes } => {
+            let joined = nodes.clone()
+            joined.push(move node)
+            target[last] = tailwind.SelectorNode.Compound { nodes: joined }
+        },
+        .List { .. } => target.push(move node),
+        .Combinator { .. } => target.push(move node),
+        existing => {
+            let pair: Vec<tailwind.SelectorNode> = [existing.clone(), move node]
+            target[last] = tailwind.SelectorNode.Compound { nodes: pair }
+        },
+    }
+}
+
+/// What a frame holds when it's done: its list, its complex selector, or its nodes.
+priv fn sp_finish(frame: SpFrame) -> Vec<tailwind.SelectorNode> {
+    if frame.list is .Some(items) {
+        let all = items.clone()
+        all.push(sp_current(frame.target.clone(), frame.combinator))
+        return [tailwind.SelectorNode.List { nodes: all }]
+    }
+    if frame.combinator { return [tailwind.SelectorNode.Complex { nodes: frame.target.clone() }] }
+    frame.target.clone()
+}
+
+/// What a frame holds when the input ends before it does: its list as it is, or its nodes.
+priv fn sp_unfinished(frame: SpFrame) -> Vec<tailwind.SelectorNode> {
+    if frame.list is .Some(items) { return [tailwind.SelectorNode.List { nodes: items.clone() }] }
+    frame.target.clone()
+}
+
+priv fn sp_flush(mut buffer: std.bytes.Bytes, mut target: Vec<tailwind.SelectorNode>) {
+    if buffer.is_empty() { return }
+    sp_append(mut target, tailwind.SelectorNode.Selector { value: buffer.to_str() ?? "" })
+    buffer.clear()
+}
+
+priv fn sp_is_combinator(c: u8) -> bool { c == '>' || c == '\n' || c == ' ' || c == '+' || c == '\t' || c == '~' }
+
+/// `raw` as selector nodes. Invalid selectors stay invalid: `.a,` is a list with an empty compound
+/// selector.
+pub fn tailwind.parse_selector(raw: str) -> Vec<tailwind.SelectorNode> {
+    let input = raw.replace("\r\n", "\n")
+    let n = input.len()
+    let frames: Vec<SpFrame> = [SpFrame { name: "", list: .None, target: [], combinator: false }]
+    let buffer = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < n {
+        let top = frames.len() - 1
+        let c = input.byte(i)
+        if c == ',' {
+            sp_flush(mut buffer, mut frames[top].target)
+            // whitespace after the comma
+            while i + 1 < n {
+                let p = input.byte(i + 1)
+                if p != '\n' && p != ' ' && p != '\t' { break }
+                i += 1
+            }
+            let item = sp_current(std.mem.take(mut frames[top].target), frames[top].combinator)
+            let items = frames[top].list.clone() ?? []
+            items.push(item)
+            frames[top].list = .Some(items)
+            frames[top].combinator = false
+        } else if sp_is_combinator(c) {
+            sp_flush(mut buffer, mut frames[top].target)
+            let start = i
+            let end = i + 1
+            while end < n && sp_is_combinator(input.byte(end)) { end += 1 }
+            i = end - 1
+            let value = input[start..end].trim()
+            let skip = value.is_empty() && (frames[top].target.is_empty() || end >= n || input.byte(end) == ',')
+            if !skip {
+                frames[top].target.push(tailwind.SelectorNode.Combinator { value: if value.is_empty() { " " } else { value } })
+                frames[top].combinator = true
+            }
+        } else if c == '(' {
+            let name = buffer.to_str() ?? ""
+            buffer.clear()
+            if tailwind.one_of(name, [":not", ":where", ":has", ":is", ":-moz-any", ":-webkit-any"]) {
+                frames.push(SpFrame { name, list: .None, target: [], combinator: false })
+            } else {
+                // a function that doesn't take selectors: all it has in one value
+                let start = i + 1
+                let nesting: u64 = 0
+                for j in i + 1..n {
+                    let p = input.byte(j)
+                    if p == '(' { nesting += 1; continue }
+                    if p == ')' {
+                        if nesting == 0 { i = j; break }
+                        nesting -= 1
+                    }
+                }
+                let contents = input[start..std.num.max(start, i)].clone()
+                let nodes: Vec<tailwind.SelectorNode> = []
+                // `:nth-child(…)` and `:nth-last-child(…)` can have an `of <complex-selector-list>`
+                // clause: the selectors are parsed (to substitute `&` in them), the `An+B` before
+                // them isn't a selector and stays a value.
+                let of_at = if name == ":nth-child" || name == ":nth-last-child" { contents.find("of ") catch { NotFound {} => std.u64.MAX } } else { std.u64.MAX }
+                if of_at != std.u64.MAX {
+                    nodes.push(tailwind.SelectorNode.Value { value: contents[0..of_at + 3].clone() })
+                    for s in tailwind.parse_selector(contents[of_at + 3..contents.len()]) { nodes.push(s.clone()) }
+                } else {
+                    nodes.push(tailwind.SelectorNode.Value { value: contents })
+                }
+                sp_append(mut frames[top].target, tailwind.SelectorNode.Function { value: name, nodes })
+            }
+        } else if c == ')' {
+            sp_flush(mut buffer, mut frames[top].target)
+            if frames.len() > 1 {
+                let frame = frames.pop() catch { NotFound {} => SpFrame { name: "", list: .None, target: [], combinator: false } }
+                let nodes = sp_finish(frame)
+                sp_append(mut frames[frames.len() - 1].target, tailwind.SelectorNode.Function { value: frame.name.clone(), nodes })
+            } else {
+                // a `)` that closes nothing: what's before it is done, and the rest follows it
+                frames[0].target = sp_finish(frames[0])
+                frames[0].list = .None
+                frames[0].combinator = false
+            }
+        } else if c == '.' || c == ':' || c == '#' {
+            if c == ':' && buffer.len() == 1 && buffer.view_of()[0] == ':' {
+                buffer.push_byte(c)
+            } else {
+                sp_flush(mut buffer, mut frames[top].target)
+                buffer.push_byte(c)
+            }
+        } else if c == '[' {
+            sp_flush(mut buffer, mut frames[top].target)
+            let start = i
+            let nesting: u64 = 0
+            for j in i + 1..n {
+                let p = input.byte(j)
+                if p == '[' { nesting += 1; continue }
+                if p == ']' {
+                    if nesting == 0 { i = j; break }
+                    nesting -= 1
+                }
+            }
+            sp_append(mut frames[top].target, tailwind.SelectorNode.Selector { value: input[start..i + 1].clone() })
+        } else if c == '\'' || c == '"' {
+            // to the same quote that opened it, past escaped characters
+            let start = i
+            let j = i + 1
+            while j < n {
+                let p = input.byte(j)
+                if p == '\\' {
+                    j += 1
+                } else if p == c {
+                    i = j
+                    break
+                }
+                j += 1
+            }
+            buffer.push_str(input[start..i + 1])
+        } else if c == '&' || c == '*' {
+            // the nesting and the universal selector are selectors of their own
+            sp_flush(mut buffer, mut frames[top].target)
+            sp_append(mut frames[top].target, tailwind.SelectorNode.Selector { value: input[i..i + 1].clone() })
+        } else if c == '\\' {
+            buffer.push_byte(c)
+            if i + 1 < n { buffer.push_byte(input.byte(i + 1)) }
+            i += 1
+        } else {
+            buffer.push_byte(c)
+        }
+        i += 1
+    }
+    let top = frames.len() - 1
+    sp_flush(mut buffer, mut frames[top].target)
+    // functions the input doesn't close end with it
+    let nodes = sp_finish(frames[top])
+    while frames.len() > 1 {
+        let frame = frames.pop() catch { NotFound {} => break }
+        let last = frames.len() - 1
+        sp_append(mut frames[last].target, tailwind.SelectorNode.Function { value: frame.name.clone(), nodes })
+        nodes = sp_unfinished(frames[last])
+    }
+    nodes
+}

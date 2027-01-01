@@ -1,0 +1,465 @@
+/// Utilities a stylesheet defines with `@utility` (`utilities.ts`'s `createCssUtility` and
+/// `resolveValueFunction`): `@utility tab-4 { tab-size: 4 }`, and functional ones whose values
+/// come from `--value(…)` and `--modifier(…)`.
+namespace tailwind
+
+/// A utility from `@utility`: its body, with `@apply` replaced once `apply.blood` has run.
+pub struct tailwind.CssUtility {
+    /// The body of the `@utility` rule. A functional utility's has its `--value(…)` and
+    /// `--modifier(…)` arguments normalized (`--value(--spacing)` is `--value(--spacing-*)`).
+    pub nodes: Vec<tailwind.Node>
+    /// Whether it's a functional utility (`tab-*`), its values from `--value(…)`.
+    pub functional: bool = false
+}
+
+/// The utility `@utility params { nodes }` defines: the root it's registered under, its kind, and
+/// the utility. `.None` when `params` isn't a valid utility name.
+pub fn tailwind.css_utility(params: str, nodes: Vec<tailwind.Node>) -> Option<(str, tailwind.UtilityKind, tailwind.CssUtility)> {
+    // Allow escaped characters in the name for compatibility with formatters and other parsers,
+    // to ensure valid CSS syntax. E.g.: `@utility foo-1\/2` is the utility `foo-1/2`.
+    let name = tailwind.unescape(params)
+
+    // Functional utilities. E.g.: `tab-size-*`
+    if tailwind.is_valid_functional_utility_name(name) {
+        let root = name[0..name.len() - 2].clone()
+        return .Some((root, .Functional, tailwind.CssUtility { nodes: cu_normalize_nodes(nodes), functional: true }))
+    }
+    if tailwind.is_valid_static_utility_name(name) {
+        return .Some((name, .Static, tailwind.CssUtility { nodes: nodes.clone() }))
+    }
+    .None
+}
+
+/// `u` with body `nodes`, normalized as `css_utility` normalizes it: for `apply.blood`, once
+/// `@apply` in the body is replaced.
+pub fn tailwind.CssUtility.with_nodes(u: tailwind.CssUtility, nodes: Vec<tailwind.Node>) -> tailwind.CssUtility {
+    let body = if u.functional { cu_normalize_nodes(nodes) } else { nodes.clone() }
+    tailwind.CssUtility { nodes: body, functional: u.functional }
+}
+
+/// Only allowed bare value data types, to prevent creating new syntax that we typically don't
+/// support right now. E.g.: `--value(color)` would allow you to use `text-#0088cc` as a valid
+/// utility, which is not what we want.
+pub fn tailwind.bare_value_data_types() -> Vec<str> { ["number", "integer", "ratio", "percentage"] }
+
+/// The length of the root of utility `name` (Tailwind's `UTILITY_ROOT`, `-?[a-z][a-zA-Z0-9_-]*`),
+/// if it starts with one.
+priv fn cu_root_len(name: str) -> Option<u64> {
+    let i: u64 = 0
+    if i < name.len() && name.byte(i) == '-' { i += 1 }
+    if i >= name.len() || !(name.byte(i) >= 'a' && name.byte(i) <= 'z') { return .None }
+    i += 1
+    while i < name.len() {
+        let c = name.byte(i)
+        if !(cu_is_alnum(c) || c == '_' || c == '-') { break }
+        i += 1
+    }
+    .Some(i)
+}
+
+priv fn cu_is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn cu_is_alnum(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || cu_is_digit(c) }
+
+/// Whether `name` is a static utility's: a root, then bare values with `.` (`p-1.5`), `%`
+/// (`w-50%`) or an embedded modifier (`text-xs/8`).
+pub fn tailwind.is_valid_static_utility_name(name: str) -> bool {
+    let .Some(root_len) = cu_root_len(name) else { return false }
+    let root = name[0..root_len]
+    let value = name[root_len..name.len()]
+
+    // Root should not end in `-` if there is no value: `tab-size-`
+    if value.is_empty() { return !root.ends_with("-") }
+
+    let seen_slash = false
+    let n = value.len()
+    for i in 0..n {
+        let c = value.byte(i)
+        let previous = if i > 0 { value.byte(i - 1) } else { root.byte(root.len() - 1) }
+        if c == '%' {
+            // A percentage is only valid at the end of the value, preceded by a digit: `w-%` is invalid
+            if i != n - 1 { return false }
+            if !cu_is_digit(previous) { return false }
+        } else if c == '/' {
+            // A slash must be followed by at least 1 character (`foo/` is invalid), and appear
+            // once (`foo/bar/baz` is invalid)
+            if i == n - 1 { return false }
+            if seen_slash { return false }
+            seen_slash = true
+        } else if c == '.' {
+            // Dots are only allowed between digits: `p-1.a` is invalid
+            if !cu_is_digit(previous) { return false }
+            if i + 1 >= n || !cu_is_digit(value.byte(i + 1)) { return false }
+        } else if !(c == '_' || c == '-' || cu_is_alnum(c)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `name` is a functional utility's: a root, then `-*` (`tab-size-*`).
+pub fn tailwind.is_valid_functional_utility_name(name: str) -> bool {
+    if !name.ends_with("-*") { return false }
+    let base = name[0..name.len() - 2]
+    let .Some(root_len) = cu_root_len(base) else { return false }
+    // Backwards compatibility: a root ending in `-` was valid and correctly scanned by Oxide, so
+    // custom utilities can make candidates such as `foo--bar`. But a value after the root
+    // (`tab-size-[…]-*`) is invalid.
+    root_len == base.len()
+}
+
+// ---- registering: normalizing `--value(…)` and `--modifier(…)` ----
+
+/// `nodes` with the arguments of the `--value(…)` and `--modifier(…)` in their declarations
+/// normalized, as Tailwind does when it registers the utility.
+priv fn cu_normalize_nodes(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { property, value, important } => {
+                if value.contains("--value(") || value.contains("--modifier(") {
+                    let v = tailwind.value_to_css(cu_normalize_values(tailwind.parse_value(value)))
+                    out.push(tailwind.Node.Decl { property: property.clone(), value: v, important: important })
+                } else {
+                    out.push(n.clone())
+                }
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: cu_normalize_nodes(c) }),
+            .AtRule { name, params, nodes: c } => out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: cu_normalize_nodes(c) }),
+            .AtRoot { nodes: c } => out.push(tailwind.Node.AtRoot { nodes: cu_normalize_nodes(c) }),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: cu_normalize_nodes(c) }),
+            .Comment { .. } => out.push(n.clone()),
+        }
+    }
+    out
+}
+
+/// Value `nodes` with each `--value(…)` and `--modifier(…)`'s arguments normalized:
+///
+/// - `--value(--spacing)`                 -> `--value(--spacing-*)`
+/// - `--value(--spacing- *)`              -> `--value(--spacing-*)`
+/// - `--value(--text- * --line-height)`   -> `--value(--text-*--line-height)`
+/// - `--value(--text --line-height)`      -> `--value(--text-*--line-height)`
+/// - `--value(--text-\\* --line-height)`  -> `--value(--text-*--line-height)`
+/// - `--value([ *])`                      -> `--value([*])`
+///
+/// Once Prettier / Biome handle these better (e.g.: not crashing without `\\*` or not inserting
+/// whitespace) then most of these can go away.
+priv fn cu_normalize_values(nodes: Vec<tailwind.Value>) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        match n {
+            .Function { value: name, nodes: args } => {
+                let children = if name == "--value" || name == "--modifier" {
+                    tailwind.parse_value(cu_normalize_args(tailwind.value_to_css(args)))
+                } else {
+                    args.clone()
+                }
+                out.push(tailwind.Value.Function { value: name.clone(), nodes: cu_normalize_values(children) })
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// The arguments `args` of a `--value(…)` normalized, joined by `,`.
+priv fn cu_normalize_args(args: str) -> str {
+    let parts: Vec<str> = []
+    for part in tailwind.segment(args, ',') {
+        let arg = part.trim()
+        // The value of `--default(…)` is emitted as-is, so it should not be normalized.
+        if arg.starts_with("--default(") { parts.push(arg); continue }
+        // Transform escaped `\*` -> `*`
+        arg = arg.replace("\\*", "*")
+        // Ensure `--value(--foo --bar)` becomes `--value(--foo-*--bar)`
+        arg = cu_join_theme_keys(arg)
+        // Remove whitespace, e.g.: `--value([ *])` -> `--value([*])`
+        arg = cu_remove_whitespace(arg)
+        // Ensure multiple `-*` becomes a single `-*`
+        arg = cu_collapse_stars(arg)
+        // Ensure trailing `-*` exists if `-*` isn't present yet
+        if arg.starts_with("--") && !arg.contains("(") && !arg.contains("-*") { arg.push("-*") }
+        parts.push(arg)
+    }
+    std.text.join(parts, ",")
+}
+
+/// JavaScript's `\s`, in ASCII.
+priv fn cu_is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11u8 || c == 12u8 }
+
+/// `s.replace(/--(.*?)\s--(.*?)/g, '--$1-*--$2')`: `--a --b` is `--a-*--b`.
+priv fn cu_join_theme_keys(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if i + 1 < n && s.byte(i) == '-' && s.byte(i + 1) == '-' {
+            // the shortest run without a line break up to a space before `--`
+            let j = i + 2
+            let found = false
+            while j < n {
+                let c = s.byte(j)
+                if cu_is_space(c) && j + 2 < n && s.byte(j + 1) == '-' && s.byte(j + 2) == '-' { found = true; break }
+                if c == '\n' || c == '\r' { break }
+                j += 1
+            }
+            if found {
+                out.push_str("--")
+                out.push_str(s[i + 2..j])
+                out.push_str("-*--")
+                i = j + 3
+                continue
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn cu_remove_whitespace(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() { if !cu_is_space(s.byte(i)) { out.push_byte(s.byte(i)) } }
+    out.to_str() ?? s.clone()
+}
+
+/// `s.replace(/(-\*){2,}/g, '-*')`
+priv fn cu_collapse_stars(s: str) -> str {
+    if !s.contains("-*-*") { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if i + 1 < n && s.byte(i) == '-' && s.byte(i + 1) == '*' {
+            out.push_str("-*")
+            i += 2
+            while i + 1 < n && s.byte(i) == '-' && s.byte(i + 1) == '*' { i += 2 }
+            continue
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+// ---- compiling ----
+
+/// A candidate's value or modifier, as `resolveValueFunction` takes it.
+priv enum CuInput {
+    /// `ratio` is what `--value(ratio)` reads: a value's fraction (`16/9` in `aspect-16/9`), a
+    /// modifier itself.
+    Named { value: str, ratio: Option<str> },
+    Arbitrary { data_type: Option<str>, value: str },
+}
+
+/// What compiling a functional `@utility` found so far.
+@derive(Copy)
+priv struct CuState {
+    /// Whether `--value(…)` was used
+    used_value: bool = false
+    /// Whether any of the declarations resolved a `--value(…)`. E.g. with `tab-size:
+    /// --value(integer); tab-size: --value(--tab-size); tab-size: --value([integer])`, any of
+    /// them has to resolve for the utility to be valid.
+    resolved_value: bool = false
+    /// Whether `--modifier(…)` was used
+    used_modifier: bool = false
+    /// Whether any of the declarations resolved a `--modifier(…)`
+    resolved_modifier: bool = false
+    /// Whether `--value(ratio)` was resolved
+    resolved_ratio: bool = false
+    /// Whether the current declaration has a `--value(…)` or `--modifier(…)` that didn't
+    /// resolve, so it goes.
+    drop: bool = false
+    /// Whether the current declaration resolved a `--value(…)` other than `ratio`.
+    resolved_other: bool = false
+}
+
+/// CSS utility `u` compiling candidate `c`.
+pub fn tailwind.compile_css_utility(u: tailwind.CssUtility, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    if !u.functional { return .Nodes { nodes: u.nodes.clone() } }
+    let .Functional { value: cv, modifier: cm, .. } = c.base else { return .Skip }
+    let value: Option<CuInput> = match cv {
+        .None => .None,
+        .Some(.Named { value: v, fraction }) => .Some(CuInput.Named { value: v.clone(), ratio: fraction.clone() }),
+        .Some(.Arbitrary { data_type, value: v }) => .Some(CuInput.Arbitrary { data_type: data_type.clone(), value: v.clone() }),
+    }
+    let modifier: Option<CuInput> = match cm {
+        .None => .None,
+        .Some(.Named { value: v }) => .Some(CuInput.Named { value: v.clone(), ratio: .Some(v.clone()) }),
+        .Some(.Arbitrary { value: v }) => .Some(CuInput.Arbitrary { data_type: .None, value: v.clone() }),
+    }
+    let st = CuState {}
+    let nodes = cu_compile_nodes(u.nodes, true, value, modifier, theme, false, mut st)
+
+    // Functional CSS utilities require `--value(…)`, and one of those branches must resolve for
+    // the candidate to be valid.
+    if !st.used_value || !st.resolved_value { return .Invalid }
+    // Used `--modifier(…)` but nothing resolved
+    if st.used_modifier && !st.resolved_modifier && modifier.is_some() { return .Invalid }
+    // Resolved `--value(ratio)` and `--modifier(…)`, which is invalid
+    if st.resolved_ratio && st.resolved_modifier { return .Invalid }
+    // When a candidate has a modifier, then the `--modifier(…)` must resolve correctly or the
+    // `--value(ratio)` must resolve correctly.
+    if modifier.is_some() && !st.resolved_ratio && !st.resolved_modifier { return .Invalid }
+
+    // Resolved `--value(ratio)`, so all other declarations that didn't use `--value(ratio)` should
+    // be removed. E.g.: `--value(number)` would otherwise resolve for `foo-1/2`.
+    if st.resolved_ratio {
+        let again = CuState {}
+        return .Nodes { nodes: cu_compile_nodes(u.nodes, true, value, modifier, theme, true, mut again) }
+    }
+    .Nodes { nodes }
+}
+
+/// `nodes` with the `--value(…)` and `--modifier(…)` of their declarations resolved, and the
+/// declarations that don't resolve dropped. `in_rule` when their parent is a rule or an
+/// at-rule: other declarations are left as they are. `drop_others` drops the declarations that
+/// resolved a `--value(…)` other than `ratio`.
+priv fn cu_compile_nodes(nodes: Vec<tailwind.Node>, in_rule: bool, value: Option<CuInput>, modifier: Option<CuInput>, theme: tailwind.Theme, drop_others: bool, mut st: CuState) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { property, value: v, important } => {
+                if !in_rule || v.is_empty() { out.push(n.clone()); continue }
+                st.drop = false
+                st.resolved_other = false
+                let resolved = cu_compile_values(tailwind.parse_value(v), value, modifier, theme, mut st)
+                if st.drop { continue }
+                if drop_others && st.resolved_other { continue }
+                out.push(tailwind.Node.Decl { property: property.clone(), value: tailwind.value_to_css(resolved), important: important })
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: cu_compile_nodes(c, true, value, modifier, theme, drop_others, mut st) }),
+            .AtRule { name, params, nodes: c } => out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: cu_compile_nodes(c, true, value, modifier, theme, drop_others, mut st) }),
+            .AtRoot { nodes: c } => out.push(tailwind.Node.AtRoot { nodes: cu_compile_nodes(c, false, value, modifier, theme, drop_others, mut st) }),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: cu_compile_nodes(c, false, value, modifier, theme, drop_others, mut st) }),
+            .Comment { .. } => out.push(n.clone()),
+        }
+    }
+    out
+}
+
+/// Value `nodes` with each `--value(…)` and `--modifier(…)` replaced by what it resolves to. The
+/// first that doesn't resolve sets `st.drop` and stops.
+priv fn cu_compile_values(nodes: Vec<tailwind.Value>, value: Option<CuInput>, modifier: Option<CuInput>, theme: tailwind.Theme, mut st: CuState) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        if st.drop { return out }
+        let .Function { value: name, nodes: args } = n else { out.push(n.clone()); continue }
+        if name == "--value" {
+            // Value function, e.g.: `--value(integer)`
+            st.used_value = true
+            let .Some((resolved, ratio)) = cu_resolve(value, args, theme) else { st.drop = true; return out }
+            st.resolved_value = true
+            if ratio { st.resolved_ratio = true } else { st.resolved_other = true }
+            for r in resolved { out.push(r.clone()) }
+        } else if name == "--modifier" {
+            // Modifier function, e.g.: `--modifier(integer)`
+            st.used_modifier = true
+            let .Some((resolved, _)) = cu_resolve(modifier, args, theme) else { st.drop = true; return out }
+            st.resolved_modifier = true
+            for r in resolved { out.push(r.clone()) }
+        } else {
+            let inner = cu_compile_values(args, value, modifier, theme, mut st)
+            out.push(tailwind.Value.Function { value: name.clone(), nodes: inner })
+        }
+    }
+    out
+}
+
+/// The data type named `name`, if it's one.
+priv fn cu_data_type(name: str) -> Option<tailwind.DataType> {
+    let all: Vec<tailwind.DataType> = [.Color, .Length, .Percentage, .Ratio, .Number, .Integer, .Url, .Position, .BgSize, .LineWidth, .Image, .FamilyName, .GenericName, .AbsoluteSize, .RelativeSize, .Angle, .Vector]
+    for t in all { if t.name() == name { return .Some(t) } }
+    .None
+}
+
+/// Whether `s` as a JavaScript `Number` is a whole number of at least 0: `16`, `016`, `1.0`.
+priv fn cu_is_whole_number(s: str) -> bool {
+    let t = s.trim()
+    if t.is_empty() { return true }
+    let f = std.num.parse_f64(t) catch { std.Malformed { .. } => return false }
+    std.f64.is_finite(f) && f >= 0.0 && f == std.f64.floor(f)
+}
+
+/// What `--value(args)` (or `--modifier(args)`) resolves to for `value`, and whether it's a
+/// `ratio`: Tailwind's `resolveValueFunction`.
+priv fn cu_resolve(value: Option<CuInput>, args: Vec<tailwind.Value>, theme: tailwind.Theme) -> Option<(Vec<tailwind.Value>, bool)> {
+    // No value provided, we can try `--default(…)`
+    let .Some(input) = value else {
+        for arg in args {
+            if arg is .Function { value: name, nodes: d } && name == "--default" { return .Some((d.clone(), false)) }
+        }
+        return .None
+    }
+    for arg in args {
+        let .Word { value: a } = arg else { continue }
+        match input {
+            .Named { value: v, ratio } => {
+                if (a.starts_with("'") || a.starts_with("\"")) && a.len() >= 2 && a.byte(a.len() - 1) == a.byte(0) {
+                    // Resolve literal value, e.g.: `--modifier('closest-side')`
+                    if a[1..a.len() - 1] == v { return .Some((tailwind.parse_value(v), false)) }
+                    continue
+                }
+                if a.starts_with("--") {
+                    // Resolving theme value, e.g.: `--value(--color-*)`
+                    if a.ends_with("-*") {
+                        let key = a[0..a.len() - 2].clone()
+                        if theme.resolve(.Some(v.clone()), [key]) is .Some(r) { return .Some((tailwind.parse_value(r), false)) }
+                        continue
+                    }
+                    // Split `--text-*--line-height` into `--text` and `--line-height`, e.g.:
+                    // `--value(--text-*--line-height)`
+                    let nested = a.split("-*")
+                    if nested.len() <= 1 { continue }
+                    let first = nested[0].clone()
+                    let rest: Vec<str> = [nested[i].clone() for i in 1..nested.len()]
+                    let last = rest[rest.len() - 1].clone()
+                    let .Some((_, options)) = theme.resolve_with(v, [first], rest) else { continue }
+                    for (k, o) in options {
+                        if k == last && !o.is_empty() { return .Some((tailwind.parse_value(o), false)) }
+                    }
+                    continue
+                }
+                // Bare value, e.g.: `--value(integer)`. Limit the bare value types, to prevent new
+                // syntax that we don't want to support: `text-#000` could be built this way.
+                if !tailwind.one_of(a, tailwind.bare_value_data_types()) { continue }
+                let resolved = if a == "ratio" { ratio.clone() ?? "" } else { v.clone() }
+                if resolved.is_empty() { continue }
+                let .Some(t) = cu_data_type(a) else { continue }
+                if tailwind.infer_data_type(resolved, [t]).is_none() { continue }
+                if t == .Ratio {
+                    // Ratio must be a valid fraction, e.g.: <integer>/<integer>
+                    let lr = tailwind.segment(resolved, '/')
+                    let rhs = if lr.len() > 1 { lr[1].clone() } else { "x" }
+                    if !cu_is_whole_number(lr[0]) || !cu_is_whole_number(rhs) { continue }
+                    return .Some((tailwind.parse_value("${lr[0].trim()} / ${rhs.trim()}"), true))
+                }
+                // Non-integer numbers should be a valid multiplier, e.g.: `1.5`
+                if t == .Number && !tailwind.is_valid_spacing_multiplier(resolved) { continue }
+                // Percentages must be an integer, e.g.: `50%`
+                if t == .Percentage && !tailwind.is_positive_integer(resolved[0..resolved.len() - 1]) { continue }
+                return .Some((tailwind.parse_value(resolved), false))
+            },
+            .Arbitrary { data_type, value: v } => {
+                // Arbitrary value, e.g.: `--value([integer])`
+                if !(a.starts_with("[") && a.ends_with("]") && a.len() >= 2) { continue }
+                let wanted = a[1..a.len() - 1]
+                // Allow any data type, e.g.: `--value([*])`
+                if wanted == "*" { return .Some((tailwind.parse_value(v), false)) }
+                // The forced arbitrary value hint must match the expected data type: with
+                // `tab-size: --value([integer])`, `tab-(color:var(--my-value))` doesn't match.
+                if data_type is .Some(hint) {
+                    if !hint.is_empty() {
+                        if hint != wanted { continue }
+                        return .Some((tailwind.parse_value(v), false))
+                    }
+                }
+                // No data type hint provided, so we have to infer it
+                let .Some(t) = cu_data_type(wanted) else { continue }
+                if tailwind.infer_data_type(v, [t]).is_some() { return .Some((tailwind.parse_value(v), false)) }
+            },
+        }
+    }
+    .None
+}

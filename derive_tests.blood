@@ -1,0 +1,12 @@
+namespace tailwind
+
+@derive(Copy, tailwind.Classes)
+@tailwind.Classes(class: "bg-slate-950 hover:bg-slate-900 md:p-8 p-4 flex")
+pub struct tailwind.TestCard {}
+
+test "classes: checked and compiled when the program is" {
+    assert tailwind.TestCard.class() == "bg-slate-950 hover:bg-slate-900 md:p-8 p-4 flex"
+    let css = tailwind.TestCard.css()
+    assert css.contains("@media (hover: hover) {\n    .hover\\:bg-slate-900:hover {\n      background-color: var(--color-slate-900);")
+    assert css.contains("--color-slate-950: oklch(12.9% 0.042 264.695);")
+}

@@ -1,0 +1,282 @@
+/// Tailwind's utilities (`utilities.ts`): how each compiles, and the helpers they're made with.
+namespace tailwind
+
+// ---- values ----
+
+/// A number written as JavaScript writes it, times 100: `0.5` is `50`, `.25` is `25`. `.None`
+/// when `s` isn't a plain decimal.
+priv fn times_hundred(s: str) -> Option<str> {
+    let t = s.trim()
+    if t.is_empty() { return .None }
+    let neg = t.starts_with("-")
+    let body = if neg || t.starts_with("+") { t[1..t.len()].clone() } else { t.clone() }
+    let dot = body.find(".") catch { NotFound {} => body.len() }
+    let whole = body[0..dot].clone()
+    let frac = if dot < body.len() { body[dot + 1..body.len()].clone() } else { "" }
+    if whole.is_empty() && frac.is_empty() { return .None }
+    for i in 0..whole.len() { let c = whole.byte(i); if c < '0' || c > '9' { return .None } }
+    for i in 0..frac.len() { let c = frac.byte(i); if c < '0' || c > '9' { return .None } }
+    while frac.len() < 2 { frac.push("0") }
+    let digits = "${whole}${frac[0..2]}"
+    let rest = frac[2..frac.len()].clone()
+    // trim leading zeros of the whole part and trailing zeros of the fraction
+    let start: u64 = 0
+    while start + 1 < digits.len() && digits.byte(start) == '0' { start += 1 }
+    let int_part = digits[start..digits.len()].clone()
+    let end = rest.len()
+    while end > 0 && rest.byte(end - 1) == '0' { end -= 1 }
+    let out = if end == 0 { int_part } else { "${int_part}.${rest[0..end]}" }
+    if neg && out != "0" { .Some("-${out}") } else { .Some(out) }
+}
+
+/// `value` at opacity `alpha`, by `color-mix`.
+pub fn tailwind.with_alpha(value: str, alpha: str) -> str {
+    let a = match times_hundred(alpha) { .Some(n) => "${n}%", .None => alpha.clone() }
+    if a == "100%" { return value.clone() }
+    "color-mix(in oklab, ${value} ${a}, transparent)"
+}
+
+/// `value` at opacity `alpha`, by relative color syntax: Tailwind's `replaceAlpha`.
+pub fn tailwind.replace_alpha(value: str, alpha: str) -> str {
+    let a = match times_hundred(alpha) { .Some(n) => "${n}%", .None => alpha.clone() }
+    "oklab(from ${value} l a b / ${a})"
+}
+
+/// Color `value` with opacity `modifier`, if it's one.
+pub fn tailwind.as_color(value: str, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> Option<str> {
+    let .Some(m) = modifier else { return .Some(value.clone()) }
+    match m {
+        .Arbitrary { value: a } => .Some(tailwind.with_alpha(value, a)),
+        .Named { value: n } => {
+            if theme.resolve(.Some(n.clone()), ["--opacity"]) is .Some(alpha) { return .Some(tailwind.with_alpha(value, alpha)) }
+            if !tailwind.is_quarter_multiple(n) { return .None }
+            .Some(tailwind.with_alpha(value, "${n}%"))
+        },
+    }
+}
+
+/// A theme color of `value` (`red-500`) under `keys`, or `inherit`, `transparent`, `current`, with
+/// opacity `modifier`: Tailwind's `resolveThemeColor`.
+pub fn tailwind.resolve_theme_color(value: str, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme, keys: Vec<str>) -> Option<str> {
+    let v: Option<str> = match value {
+        "inherit" => .Some("inherit"),
+        "transparent" => .Some("transparent"),
+        "current" => .Some("currentcolor"),
+        _ => theme.resolve(.Some(value.clone()), keys),
+    }
+    let .Some(c) = v else { return .None }
+    tailwind.as_color(c, modifier, theme)
+}
+
+// ---- compiling ----
+
+/// What `h` makes of `value`.
+pub fn tailwind.handle(h: tailwind.Handle, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match h {
+        .Props { properties, before } => {
+            let out: Vec<tailwind.Node> = []
+            for (p, v) in before { out.push(tailwind.decl(p, v)) }
+            for p in properties { out.push(tailwind.decl(p, value)) }
+            .Some(out)
+        },
+        .Custom { f } => tailwind.utility_handle(f, value, data_type, theme),
+    }
+}
+
+/// Utility function `f` compiling candidate `c`.
+pub fn tailwind.utility_compile(f: tailwind.UtilityFn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    match f {
+        .U1 { f: g } => tailwind.u1_compile(g, c, theme),
+        .U2 { f: g } => tailwind.u2_compile(g, c, theme),
+        .U3 { f: g } => tailwind.u3_compile(g, c, theme),
+        .U4 { f: g } => tailwind.u4_compile(g, c, theme),
+        .U5 { f: g } => tailwind.u5_compile(g, c, theme),
+        .Legacy { f: g } => tailwind.legacy_compile(g, c, theme),
+    }
+}
+
+/// Utility function `f` as a `handle`.
+pub fn tailwind.utility_handle(f: tailwind.UtilityFn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .U1 { f: g } => tailwind.u1_handle(g, value, data_type, theme),
+        .U2 { f: g } => tailwind.u2_handle(g, value, data_type, theme),
+        .U3 { f: g } => tailwind.u3_handle(g, value, data_type, theme),
+        .U4 { f: g } => tailwind.u4_handle(g, value, data_type, theme),
+        .U5 { f: g } => tailwind.u5_handle(g, value, data_type, theme),
+        .Legacy { .. } => .None,
+    }
+}
+
+/// Utility function `f` as a `handleBareValue`: the CSS value of bare `value` (`fraction` when
+/// it's one), if it takes it.
+pub fn tailwind.utility_bare(f: tailwind.UtilityFn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .U1 { f: g } => tailwind.u1_bare(g, value, fraction, theme),
+        .U2 { f: g } => tailwind.u2_bare(g, value, fraction, theme),
+        .U3 { f: g } => tailwind.u3_bare(g, value, fraction, theme),
+        .U4 { f: g } => tailwind.u4_bare(g, value, fraction, theme),
+        .U5 { f: g } => tailwind.u5_bare(g, value, fraction, theme),
+        .Legacy { .. } => .None,
+    }
+}
+
+priv fn nodes_or_skip(nodes: Option<Vec<tailwind.Node>>) -> tailwind.Compiled {
+    match nodes { .Some(n) => tailwind.Compiled.Nodes { nodes: n.clone() }, .None => .Skip }
+}
+
+priv fn bare(b: tailwind.Bare, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match b {
+        .None => .None,
+        .Spacing => {
+            if theme.resolve(.None, ["--spacing"]).is_none() { return .None }
+            if !tailwind.is_quarter_multiple(value) { return .None }
+            .Some("--spacing(${value})")
+        },
+        .NegativeSpacing => {
+            if theme.resolve(.None, ["--spacing"]).is_none() { return .None }
+            if !tailwind.is_quarter_multiple(value) { return .None }
+            .Some("--spacing(-${value})")
+        },
+        .Custom { f } => tailwind.utility_bare(f, value, fraction, theme),
+    }
+}
+
+priv fn is_bare_none(b: tailwind.Bare) -> bool { b is .None }
+
+/// Utility `u` of candidate `c`.
+pub fn tailwind.compile_utility(u: tailwind.Utility, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    match u.compile {
+        .Static { nodes } => .Nodes { nodes: nodes.clone() },
+        .Fixed { value, handle: h } => nodes_or_skip(tailwind.handle(h, value, .None, theme)),
+        .Color { theme_keys, handle: h } => {
+            let .Functional { value, modifier, .. } = c.base else { return .Skip }
+            let .Some(v) = value else { return .Skip }
+            let color = match v {
+                .Arbitrary { value: a, .. } => tailwind.as_color(a, modifier, theme),
+                .Named { value: n, .. } => tailwind.resolve_theme_color(n, modifier, theme, theme_keys),
+            }
+            let .Some(col) = color else { return .Skip }
+            nodes_or_skip(tailwind.handle(h, col, .None, theme))
+        },
+        .Functional { desc, negative } => functional(desc, negative, c, theme),
+        .Custom { f } => tailwind.utility_compile(f, c, theme),
+        .Css { utility } => tailwind.compile_css_utility(utility, c, theme),
+    }
+}
+
+priv fn functional(desc: tailwind.Functional, negative: bool, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value: cv, modifier, .. } = c.base else { return .Skip }
+    let value: Option<str> = .None
+    let data_type: Option<str> = .None
+    match cv {
+        .None => {
+            if modifier.is_some() { return .Skip }
+            value = match desc.default_value {
+                .Some(d) => d.clone(),
+                .None => theme.resolve(.None, desc.theme_keys),
+            }
+        },
+        .Some(.Arbitrary { data_type: t, value: a }) => {
+            if modifier.is_some() { return .Skip }
+            value = .Some(a.clone())
+            data_type = t.clone()
+        },
+        .Some(.Named { value: n, fraction }) => {
+            let key = match fraction { .Some(f) => f.clone(), .None => n.clone() }
+            value = theme.resolve(.Some(key), desc.theme_keys)
+            if value.is_some() && modifier.is_some() && fraction.is_none() { return .Skip }
+            if value.is_none() && desc.supports_fractions {
+                if fraction is .Some(f) {
+                    let lr = tailwind.segment(f, '/')
+                    if lr.len() != 2 || !tailwind.is_positive_integer(lr[0]) || !tailwind.is_positive_integer(lr[1]) { return .Skip }
+                    value = .Some("calc(${lr[0]} / ${lr[1]} * 100%)")
+                }
+            }
+            if value.is_none() && negative && !is_bare_none(desc.negative_bare) {
+                value = bare(desc.negative_bare, n, fraction, theme)
+                if let_no_slash(value) && modifier.is_some() { return .Skip }
+                if value is .Some(v) { return nodes_or_skip(tailwind.handle(desc.handle, v, .None, theme)) }
+            }
+            if value.is_none() && !is_bare_none(desc.bare) {
+                value = bare(desc.bare, n, fraction, theme)
+                if let_no_slash(value) && modifier.is_some() { return .Skip }
+            }
+            if value.is_none() && !negative && modifier.is_none() {
+                for (k, nodes) in desc.static_values {
+                    if k == n { return .Nodes { nodes: nodes.clone() } }
+                }
+            }
+        },
+    }
+    let .Some(v) = value else { return .Skip }
+    let final_value = if negative { tailwind.add_math_spaces("calc(${v} * -1)") } else { v }
+    nodes_or_skip(tailwind.handle(desc.handle, final_value, data_type, theme))
+}
+
+/// Whether `value` is absent or has no `/`: Tailwind's `!value?.includes('/')`.
+priv fn let_no_slash(value: Option<str>) -> bool {
+    match value { .Some(v) => !v.contains("/"), .None => true }
+}
+
+// ---- registering ----
+
+/// `property: value`.
+pub fn tailwind.props(p: str) -> tailwind.Handle { tailwind.Handle.Props { properties: [p.clone()] } }
+
+/// `name: value` for each declaration.
+pub fn tailwind.DesignSystem.static_utility(mut ds: tailwind.DesignSystem, name: str, decls: Vec<(str, str)>) {
+    ds.utility(name, .Static, tailwind.Compile.Static { nodes: [tailwind.decl(p, v) for (p, v) in decls] })
+}
+
+/// A static utility of these nodes: `staticUtility` with `() => atRoot(…)` entries.
+pub fn tailwind.DesignSystem.static_nodes(mut ds: tailwind.DesignSystem, name: str, move nodes: Vec<tailwind.Node>) {
+    ds.utility(name, .Static, tailwind.Compile.Static { nodes })
+}
+
+/// A utility of values from `desc`, and its negative when it supports one.
+pub fn tailwind.DesignSystem.functional_utility(mut ds: tailwind.DesignSystem, name: str, move desc: tailwind.Functional) {
+    if desc.supports_negative { ds.utility("-${name}", .Functional, tailwind.Compile.Functional { desc: desc.clone(), negative: true }) }
+    ds.utility(name, .Functional, tailwind.Compile.Functional { desc: move desc, negative: false })
+}
+
+/// A color utility.
+pub fn tailwind.DesignSystem.color_utility(mut ds: tailwind.DesignSystem, name: str, theme_keys: Vec<str>, move h: tailwind.Handle) {
+    ds.utility(name, .Functional, tailwind.Compile.Color { theme_keys: theme_keys.clone(), handle: move h })
+}
+
+/// What a spacing utility takes besides the theme's values and bare ones: `spacingUtility`'s
+/// options.
+pub struct tailwind.SpacingOptions {
+    /// `-m-4`
+    pub negative: bool = false
+    /// `w-1/2`
+    pub fractions: bool = false
+    /// `w-auto`, `w-full`
+    pub static_values: Vec<(str, Vec<tailwind.Node>)> = []
+}
+
+/// A spacing utility: `p-4`, `p-px`, `p-[3px]`, `-m-4`.
+pub fn tailwind.DesignSystem.spacing_utility(mut ds: tailwind.DesignSystem, name: str, theme_keys: Vec<str>, move h: tailwind.Handle, move takes: tailwind.SpacingOptions) {
+    if takes.negative { ds.utility("-${name}-px", .Static, tailwind.Compile.Fixed { value: "-1px", handle: h.clone() }) }
+    ds.utility("${name}-px", .Static, tailwind.Compile.Fixed { value: "1px", handle: h.clone() })
+    ds.functional_utility(name, tailwind.Functional {
+        theme_keys: theme_keys.clone(),
+        supports_negative: takes.negative,
+        supports_fractions: takes.fractions,
+        default_value: .Some(.None),
+        static_values: takes.static_values.clone(),
+        bare: .Spacing,
+        negative_bare: .NegativeSpacing,
+        handle: move h,
+    })
+}
+
+/// Tailwind's utilities, in its order: each part of `utilities.ts` in its file.
+pub fn tailwind.register_utilities(mut ds: tailwind.DesignSystem) {
+    tailwind.register_utilities_1(mut ds)
+    tailwind.register_utilities_2(mut ds)
+    tailwind.register_utilities_3(mut ds)
+    tailwind.register_utilities_4(mut ds)
+    tailwind.register_utilities_5(mut ds)
+    tailwind.register_legacy_utilities(mut ds)
+}

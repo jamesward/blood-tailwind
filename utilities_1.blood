@@ -1,0 +1,465 @@
+/// Tailwind's utilities, part 1: `utilities.ts` (v4.3.5) lines 294–1285.
+namespace tailwind
+
+/// The functions this part's utilities compile by.
+pub enum tailwind.U1Fn {
+    /// `handleBareValue` taking a whole number as is: `z-10`, `col-span-2`.
+    PositiveInteger,
+    /// `aspect-4/3`'s `handleBareValue`: the fraction, when both sides are spacing multipliers.
+    Aspect,
+    /// `span value / span value` on `property`: `col-span-*`, `row-span-*`.
+    Span { property: str },
+    /// `container`: full width, at most each breakpoint's.
+    Container,
+    /// `flex-1`, `flex-1/2`, `flex-[2_2_0%]`.
+    Flex,
+}
+
+priv fn u1(move f: tailwind.U1Fn) -> tailwind.UtilityFn { tailwind.UtilityFn.U1 { f } }
+
+/// The bare value of a whole-number utility.
+priv fn u1_integer_bare() -> tailwind.Bare { tailwind.Bare.Custom { f: u1(.PositiveInteger) } }
+
+/// `name` of whole numbers or values under `theme_key` on `property`, with a negative and
+/// `name-auto`: `z`, `order`, `col`, `col-start`, … as Tailwind registers each of them.
+priv fn u1_integer_utility(mut ds: tailwind.DesignSystem, name: str, theme_key: str, property: str, move static_values: Vec<(str, Vec<tailwind.Node>)>) {
+    ds.functional_utility(name, tailwind.Functional {
+        supports_negative: true,
+        bare: u1_integer_bare(),
+        theme_keys: [theme_key.clone()],
+        handle: tailwind.props(property),
+        static_values,
+    })
+}
+
+/// `name-auto` as `property: auto`.
+priv fn u1_auto(property: str) -> Vec<(str, Vec<tailwind.Node>)> { [("auto", [tailwind.decl(property, "auto")])] }
+
+/// This part's utilities, in Tailwind's order.
+pub fn tailwind.register_utilities_1(mut ds: tailwind.DesignSystem) {
+    ds.static_utility("sr-only", [
+        ("position", "absolute"),
+        ("width", "1px"),
+        ("height", "1px"),
+        ("padding", "0"),
+        ("margin", "-1px"),
+        ("overflow", "hidden"),
+        ("clip-path", "inset(50%)"),
+        ("white-space", "nowrap"),
+        ("border-width", "0"),
+    ])
+    ds.static_utility("not-sr-only", [
+        ("position", "static"),
+        ("width", "auto"),
+        ("height", "auto"),
+        ("padding", "0"),
+        ("margin", "0"),
+        ("overflow", "visible"),
+        ("clip-path", "none"),
+        ("white-space", "normal"),
+    ])
+
+    // pointer-events
+    ds.static_utility("pointer-events-none", [("pointer-events", "none")])
+    ds.static_utility("pointer-events-auto", [("pointer-events", "auto")])
+
+    // visibility
+    ds.static_utility("visible", [("visibility", "visible")])
+    ds.static_utility("invisible", [("visibility", "hidden")])
+    ds.static_utility("collapse", [("visibility", "collapse")])
+
+    // position
+    ds.static_utility("static", [("position", "static")])
+    ds.static_utility("fixed", [("position", "fixed")])
+    ds.static_utility("absolute", [("position", "absolute")])
+    ds.static_utility("relative", [("position", "relative")])
+    ds.static_utility("sticky", [("position", "sticky")])
+
+    // inset
+    let insets: Vec<(str, str)> = [
+        ("inset", "inset"),
+        ("inset-x", "inset-inline"),
+        ("inset-y", "inset-block"),
+        ("inset-s", "inset-inline-start"),
+        ("inset-e", "inset-inline-end"),
+        ("inset-bs", "inset-block-start"),
+        ("inset-be", "inset-block-end"),
+        ("top", "top"),
+        ("right", "right"),
+        ("bottom", "bottom"),
+        ("left", "left"),
+    ]
+    for (n, p) in insets {
+        let name = n.clone()
+        let property = p.clone()
+        ds.static_utility("${name}-auto", [(property.clone(), "auto")])
+        ds.static_utility("${name}-full", [(property.clone(), "100%")])
+        ds.static_utility("-${name}-full", [(property.clone(), "-100%")])
+        ds.spacing_utility(name, ["--inset", "--spacing"], tailwind.props(property), tailwind.SpacingOptions { negative: true, fractions: true })
+    }
+
+    // isolation
+    ds.static_utility("isolate", [("isolation", "isolate")])
+    ds.static_utility("isolation-auto", [("isolation", "auto")])
+
+    // z-index
+    u1_integer_utility(mut ds, "z", "--z-index", "z-index", u1_auto("z-index"))
+
+    // order
+    u1_integer_utility(mut ds, "order", "--order", "order", [
+        ("first", [tailwind.decl("order", "-9999")]),
+        ("last", [tailwind.decl("order", "9999")]),
+    ])
+
+    // grid-column
+    u1_integer_utility(mut ds, "col", "--grid-column", "grid-column", u1_auto("grid-column"))
+    ds.functional_utility("col-span", tailwind.Functional {
+        bare: u1_integer_bare(),
+        handle: .Custom { f: u1(.Span { property: "grid-column" }) },
+        static_values: [("full", [tailwind.decl("grid-column", "1 / -1")])],
+    })
+
+    // grid-column-start, grid-column-end
+    u1_integer_utility(mut ds, "col-start", "--grid-column-start", "grid-column-start", u1_auto("grid-column-start"))
+    u1_integer_utility(mut ds, "col-end", "--grid-column-end", "grid-column-end", u1_auto("grid-column-end"))
+
+    // grid-row
+    u1_integer_utility(mut ds, "row", "--grid-row", "grid-row", u1_auto("grid-row"))
+    ds.functional_utility("row-span", tailwind.Functional {
+        bare: u1_integer_bare(),
+        handle: .Custom { f: u1(.Span { property: "grid-row" }) },
+        static_values: [("full", [tailwind.decl("grid-row", "1 / -1")])],
+    })
+
+    // grid-row-start, grid-row-end
+    u1_integer_utility(mut ds, "row-start", "--grid-row-start", "grid-row-start", u1_auto("grid-row-start"))
+    u1_integer_utility(mut ds, "row-end", "--grid-row-end", "grid-row-end", u1_auto("grid-row-end"))
+
+    // float
+    ds.static_utility("float-start", [("float", "inline-start")])
+    ds.static_utility("float-end", [("float", "inline-end")])
+    ds.static_utility("float-right", [("float", "right")])
+    ds.static_utility("float-left", [("float", "left")])
+    ds.static_utility("float-none", [("float", "none")])
+
+    // clear
+    ds.static_utility("clear-start", [("clear", "inline-start")])
+    ds.static_utility("clear-end", [("clear", "inline-end")])
+    ds.static_utility("clear-right", [("clear", "right")])
+    ds.static_utility("clear-left", [("clear", "left")])
+    ds.static_utility("clear-both", [("clear", "both")])
+    ds.static_utility("clear-none", [("clear", "none")])
+
+    // margin
+    let margins: Vec<(str, str)> = [
+        ("m", "margin"),
+        ("mx", "margin-inline"),
+        ("my", "margin-block"),
+        ("ms", "margin-inline-start"),
+        ("me", "margin-inline-end"),
+        ("mbs", "margin-block-start"),
+        ("mbe", "margin-block-end"),
+        ("mt", "margin-top"),
+        ("mr", "margin-right"),
+        ("mb", "margin-bottom"),
+        ("ml", "margin-left"),
+    ]
+    for (n, p) in margins {
+        let name = n.clone()
+        let property = p.clone()
+        ds.static_utility("${name}-auto", [(property.clone(), "auto")])
+        ds.spacing_utility(name, ["--margin", "--spacing"], tailwind.props(property), tailwind.SpacingOptions { negative: true })
+    }
+
+    // box-sizing
+    ds.static_utility("box-border", [("box-sizing", "border-box")])
+    ds.static_utility("box-content", [("box-sizing", "content-box")])
+
+    // line-clamp
+    ds.functional_utility("line-clamp", tailwind.Functional {
+        theme_keys: ["--line-clamp"],
+        bare: u1_integer_bare(),
+        handle: .Props {
+            properties: ["-webkit-line-clamp"],
+            before: [("overflow", "hidden"), ("display", "-webkit-box"), ("-webkit-box-orient", "vertical")],
+        },
+        static_values: [("none", [
+            tailwind.decl("overflow", "visible"),
+            tailwind.decl("display", "block"),
+            tailwind.decl("-webkit-box-orient", "horizontal"),
+            tailwind.decl("-webkit-line-clamp", "unset"),
+        ])],
+    })
+
+    // display
+    ds.static_utility("block", [("display", "block")])
+    ds.static_utility("inline-block", [("display", "inline-block")])
+    ds.static_utility("inline", [("display", "inline")])
+    ds.static_utility("hidden", [("display", "none")])
+    // flex is registered below
+    ds.static_utility("inline-flex", [("display", "inline-flex")])
+    ds.static_utility("table", [("display", "table")])
+    ds.static_utility("inline-table", [("display", "inline-table")])
+    ds.static_utility("table-caption", [("display", "table-caption")])
+    ds.static_utility("table-cell", [("display", "table-cell")])
+    ds.static_utility("table-column", [("display", "table-column")])
+    ds.static_utility("table-column-group", [("display", "table-column-group")])
+    ds.static_utility("table-footer-group", [("display", "table-footer-group")])
+    ds.static_utility("table-header-group", [("display", "table-header-group")])
+    ds.static_utility("table-row-group", [("display", "table-row-group")])
+    ds.static_utility("table-row", [("display", "table-row")])
+    ds.static_utility("flow-root", [("display", "flow-root")])
+    ds.static_utility("flex", [("display", "flex")])
+    ds.static_utility("grid", [("display", "grid")])
+    ds.static_utility("inline-grid", [("display", "inline-grid")])
+    ds.static_utility("contents", [("display", "contents")])
+    ds.static_utility("list-item", [("display", "list-item")])
+
+    // field-sizing
+    ds.static_utility("field-sizing-content", [("field-sizing", "content")])
+    ds.static_utility("field-sizing-fixed", [("field-sizing", "fixed")])
+
+    // aspect-ratio
+    ds.functional_utility("aspect", tailwind.Functional {
+        theme_keys: ["--aspect"],
+        bare: .Custom { f: u1(.Aspect) },
+        handle: tailwind.props("aspect-ratio"),
+        static_values: [
+            ("auto", [tailwind.decl("aspect-ratio", "auto")]),
+            ("square", [tailwind.decl("aspect-ratio", "1 / 1")]),
+        ],
+    })
+
+    // size, width, min-width, max-width, height, min-height, max-height
+    let sizes: Vec<(str, str)> = [
+        ("full", "100%"),
+        ("svw", "100svw"),
+        ("lvw", "100lvw"),
+        ("dvw", "100dvw"),
+        ("svh", "100svh"),
+        ("lvh", "100lvh"),
+        ("dvh", "100dvh"),
+        ("min", "min-content"),
+        ("max", "max-content"),
+        ("fit", "fit-content"),
+    ]
+    for (k, v) in sizes {
+        let key = k.clone()
+        let value = v.clone()
+        ds.static_utility("size-${key}", [("--tw-sort", "size"), ("width", value.clone()), ("height", value.clone())])
+        ds.static_utility("w-${key}", [("width", value.clone())])
+        ds.static_utility("h-${key}", [("height", value.clone())])
+        ds.static_utility("min-w-${key}", [("min-width", value.clone())])
+        ds.static_utility("min-h-${key}", [("min-height", value.clone())])
+        ds.static_utility("max-w-${key}", [("max-width", value.clone())])
+        ds.static_utility("max-h-${key}", [("max-height", value.clone())])
+    }
+
+    ds.static_utility("size-auto", [("--tw-sort", "size"), ("width", "auto"), ("height", "auto")])
+    ds.static_utility("w-auto", [("width", "auto")])
+    ds.static_utility("h-auto", [("height", "auto")])
+    ds.static_utility("min-w-auto", [("min-width", "auto")])
+    ds.static_utility("min-h-auto", [("min-height", "auto")])
+
+    ds.static_utility("h-lh", [("height", "1lh")])
+    ds.static_utility("min-h-lh", [("min-height", "1lh")])
+    ds.static_utility("max-h-lh", [("max-height", "1lh")])
+
+    ds.static_utility("w-screen", [("width", "100vw")])
+    ds.static_utility("min-w-screen", [("min-width", "100vw")])
+    ds.static_utility("max-w-screen", [("max-width", "100vw")])
+    ds.static_utility("h-screen", [("height", "100vh")])
+    ds.static_utility("min-h-screen", [("min-height", "100vh")])
+    ds.static_utility("max-h-screen", [("max-height", "100vh")])
+
+    ds.static_utility("max-w-none", [("max-width", "none")])
+    ds.static_utility("max-h-none", [("max-height", "none")])
+
+    ds.spacing_utility("size", ["--size", "--spacing"], .Props { properties: ["width", "height"], before: [("--tw-sort", "size")] }, tailwind.SpacingOptions { fractions: true })
+
+    let dimensions: Vec<(str, Vec<str>, str)> = [
+        ("w", ["--width", "--spacing", "--container"], "width"),
+        ("min-w", ["--min-width", "--spacing", "--container"], "min-width"),
+        ("max-w", ["--max-width", "--spacing", "--container"], "max-width"),
+        ("h", ["--height", "--spacing"], "height"),
+        ("min-h", ["--min-height", "--height", "--spacing"], "min-height"),
+        ("max-h", ["--max-height", "--height", "--spacing"], "max-height"),
+    ]
+    for (n, keys, p) in dimensions {
+        ds.spacing_utility(n, keys, tailwind.props(p), tailwind.SpacingOptions { fractions: true })
+    }
+
+    // inline-size, min-inline-size, max-inline-size, block-size, min-block-size, max-block-size
+    let logical_sizes: Vec<(str, str)> = [("full", "100%"), ("min", "min-content"), ("max", "max-content"), ("fit", "fit-content")]
+    for (k, v) in logical_sizes {
+        let key = k.clone()
+        let value = v.clone()
+        ds.static_utility("inline-${key}", [("inline-size", value.clone())])
+        ds.static_utility("block-${key}", [("block-size", value.clone())])
+        ds.static_utility("min-inline-${key}", [("min-inline-size", value.clone())])
+        ds.static_utility("min-block-${key}", [("min-block-size", value.clone())])
+        ds.static_utility("max-inline-${key}", [("max-inline-size", value.clone())])
+        ds.static_utility("max-block-${key}", [("max-block-size", value.clone())])
+    }
+
+    // inline-size viewport units (like width)
+    let inline_viewports: Vec<(str, str)> = [("svw", "100svw"), ("lvw", "100lvw"), ("dvw", "100dvw")]
+    for (k, v) in inline_viewports {
+        let key = k.clone()
+        let value = v.clone()
+        ds.static_utility("inline-${key}", [("inline-size", value.clone())])
+        ds.static_utility("min-inline-${key}", [("min-inline-size", value.clone())])
+        ds.static_utility("max-inline-${key}", [("max-inline-size", value.clone())])
+    }
+
+    // block-size viewport units (like height)
+    let block_viewports: Vec<(str, str)> = [("svh", "100svh"), ("lvh", "100lvh"), ("dvh", "100dvh")]
+    for (k, v) in block_viewports {
+        let key = k.clone()
+        let value = v.clone()
+        ds.static_utility("block-${key}", [("block-size", value.clone())])
+        ds.static_utility("min-block-${key}", [("min-block-size", value.clone())])
+        ds.static_utility("max-block-${key}", [("max-block-size", value.clone())])
+    }
+
+    ds.static_utility("inline-auto", [("inline-size", "auto")])
+    ds.static_utility("block-auto", [("block-size", "auto")])
+    ds.static_utility("min-inline-auto", [("min-inline-size", "auto")])
+    ds.static_utility("min-block-auto", [("min-block-size", "auto")])
+
+    ds.static_utility("block-lh", [("block-size", "1lh")])
+    ds.static_utility("min-block-lh", [("min-block-size", "1lh")])
+    ds.static_utility("max-block-lh", [("max-block-size", "1lh")])
+
+    ds.static_utility("inline-screen", [("inline-size", "100vw")])
+    ds.static_utility("min-inline-screen", [("min-inline-size", "100vw")])
+    ds.static_utility("max-inline-screen", [("max-inline-size", "100vw")])
+    ds.static_utility("block-screen", [("block-size", "100vh")])
+    ds.static_utility("min-block-screen", [("min-block-size", "100vh")])
+    ds.static_utility("max-block-screen", [("max-block-size", "100vh")])
+
+    ds.static_utility("max-inline-none", [("max-inline-size", "none")])
+    ds.static_utility("max-block-none", [("max-block-size", "none")])
+
+    let logical_dimensions: Vec<(str, Vec<str>, str)> = [
+        ("inline", ["--spacing", "--container"], "inline-size"),
+        ("min-inline", ["--spacing", "--container"], "min-inline-size"),
+        ("max-inline", ["--spacing", "--container"], "max-inline-size"),
+        ("block", ["--spacing"], "block-size"),
+        ("min-block", ["--spacing"], "min-block-size"),
+        ("max-block", ["--spacing"], "max-block-size"),
+    ]
+    for (n, keys, p) in logical_dimensions {
+        ds.spacing_utility(n, keys, tailwind.props(p), tailwind.SpacingOptions { fractions: true })
+    }
+
+    ds.utility("container", .Static, .Custom { f: u1(.Container) })
+
+    // flex
+    ds.static_utility("flex-auto", [("flex", "auto")])
+    ds.static_utility("flex-initial", [("flex", "0 auto")])
+    ds.static_utility("flex-none", [("flex", "none")])
+
+    // The `flex` utility generates `display: flex` but utilities like `flex-1` generate
+    // `flex: 1`. The `functional_utility` helper can't handle two properties using the same
+    // namespace, so this one is handled manually.
+    ds.utility("flex", .Functional, .Custom { f: u1(.Flex) })
+
+    // flex-shrink
+    ds.functional_utility("shrink", tailwind.Functional {
+        default_value: .Some(.Some("1")),
+        bare: u1_integer_bare(),
+        handle: tailwind.props("flex-shrink"),
+    })
+
+    // flex-grow
+    ds.functional_utility("grow", tailwind.Functional {
+        default_value: .Some(.Some("1")),
+        bare: u1_integer_bare(),
+        handle: tailwind.props("flex-grow"),
+    })
+
+    // flex-basis
+    ds.static_utility("basis-auto", [("flex-basis", "auto")])
+    ds.static_utility("basis-full", [("flex-basis", "100%")])
+    ds.spacing_utility("basis", ["--flex-basis", "--spacing", "--container"], tailwind.props("flex-basis"), tailwind.SpacingOptions { fractions: true })
+
+    // table-layout
+    ds.static_utility("table-auto", [("table-layout", "auto")])
+    ds.static_utility("table-fixed", [("table-layout", "fixed")])
+
+    // caption-side
+    ds.static_utility("caption-top", [("caption-side", "top")])
+    ds.static_utility("caption-bottom", [("caption-side", "bottom")])
+
+    // border-collapse
+    ds.static_utility("border-collapse", [("border-collapse", "collapse")])
+    ds.static_utility("border-separate", [("border-collapse", "separate")])
+}
+
+/// `container`: full width, and at each breakpoint, smallest first, at most that wide.
+priv fn u1_container(theme: tailwind.Theme) -> tailwind.Compiled {
+    let breakpoints: Vec<str> = []
+    for (_, v) in theme.namespace("--breakpoint") { breakpoints.push(v.clone()) }
+    breakpoints.sort_by() { a, z => tailwind.compare_breakpoints(a, z, true) }
+    let decls: Vec<tailwind.Node> = [tailwind.decl("--tw-sort", "--tw-container-component"), tailwind.decl("width", "100%")]
+    for b in breakpoints {
+        decls.push(tailwind.at_rule("@media", "(width >= ${b})", [tailwind.decl("max-width", b)]))
+    }
+    .Nodes { nodes: decls }
+}
+
+/// `flex-1`, `flex-1/2` and `flex-[…]`: the `flex` shorthand.
+priv fn u1_flex(c: tailwind.Candidate) -> tailwind.Compiled {
+    let .Functional { value, modifier, .. } = c.base else { return .Skip }
+    let .Some(v) = value else { return .Skip }
+    match v {
+        .Arbitrary { value: a, .. } => {
+            if modifier.is_some() { return .Skip }
+            .Nodes { nodes: [tailwind.decl("flex", a)] }
+        },
+        .Named { value: n, fraction } => {
+            if fraction is .Some(f) {
+                let lr = tailwind.segment(f, '/')
+                if lr.len() < 2 || !tailwind.is_positive_integer(lr[0]) || !tailwind.is_positive_integer(lr[1]) { return .Skip }
+                return .Nodes { nodes: [tailwind.decl("flex", "calc(${f} * 100%)")] }
+            }
+            if tailwind.is_positive_integer(n) {
+                if modifier.is_some() { return .Skip }
+                return .Nodes { nodes: [tailwind.decl("flex", n)] }
+            }
+            .Skip
+        },
+    }
+}
+
+/// Function `f` compiling candidate `c`.
+pub fn tailwind.u1_compile(f: tailwind.U1Fn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    match f {
+        .Container => u1_container(theme),
+        .Flex => u1_flex(c),
+        _ => .Skip,
+    }
+}
+
+/// Function `f` as a `handle` of `value`.
+pub fn tailwind.u1_handle(f: tailwind.U1Fn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .Span { property } => .Some([tailwind.decl(property, "span ${value} / span ${value}")]),
+        _ => .None,
+    }
+}
+
+/// Function `f` as a `handleBareValue` of `value`.
+pub fn tailwind.u1_bare(f: tailwind.U1Fn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .PositiveInteger => if tailwind.is_positive_integer(value) { .Some(value.clone()) } else { .None },
+        .Aspect => {
+            let .Some(fr) = fraction else { return .None }
+            let lr = tailwind.segment(fr, '/')
+            if lr.len() < 2 || !tailwind.is_valid_spacing_multiplier(lr[0]) || !tailwind.is_valid_spacing_multiplier(lr[1]) { return .None }
+            .Some(fr.clone())
+        },
+        _ => .None,
+    }
+}

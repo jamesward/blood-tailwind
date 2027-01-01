@@ -1,0 +1,785 @@
+/// Tailwind's variants (`variants.ts`): how each wraps a utility's rule, and their order.
+namespace tailwind
+
+/// The functions variants apply and sort by (`variants.ts`'s callbacks), by name.
+pub enum tailwind.VariantFn {
+    /// `not-*`: the variant's selectors and conditions negated.
+    Not,
+    /// `group-*`: the variant's selectors on an ancestor `.group`.
+    Group,
+    /// `peer-*`: the variant's selectors on a preceding sibling `.peer`.
+    Peer,
+    /// `in-*`: the variant's selectors on any ancestor.
+    In,
+    /// `has-*`: the variant's selectors on a descendant.
+    Has,
+    /// `aria-*`
+    Aria,
+    /// `data-*`
+    Data,
+    /// `nth-*` and its kin: the value in pseudo-class `pseudo` (`nth-child`).
+    Nth { pseudo: str },
+    /// `supports-*`
+    Supports,
+    /// `max-*`: `@media (width < …)`.
+    MaxWidth,
+    /// `min-*`: `@media (width >= …)`.
+    MinWidth,
+    /// `@max-*`: `@container (width < …)`.
+    ContainerMax,
+    /// `@*` and `@min-*`: `@container (width >= …)`.
+    ContainerMin,
+    /// `before` and `after`: pseudo-element `pseudo` with its `content`.
+    Content { pseudo: str },
+    /// The breakpoints' order (`sm`, `min-*`, `max-*`): by their values.
+    BreakpointOrder { ascending: bool },
+    /// The container queries' order (`@*`, `@min-*`, `@max-*`): by their widths.
+    ContainerOrder { ascending: bool },
+    /// A stylesheet's `@custom-variant` before it's registered: the rule as it is.
+    Empty,
+    /// `@custom-variant name (selectors…);`: the rule's nodes in a style rule of `style_rules`
+    /// and in each of `at_rules`, marked as the variant's and the user's when `scope` (one is
+    /// `@scope`).
+    CustomSelectors { style_rules: Vec<str>, at_rules: Vec<str>, scope: bool },
+    /// `@custom-variant name { … }`: `nodes` with the rule's nodes for each `@slot`
+    /// (`Variants.fromAst`).
+    CustomBody { nodes: Vec<tailwind.Node>, uses_at_variant: bool, scope: bool },
+}
+
+/// Variant function `f` applied to rule `node` for variant `v`: the rule changed, or `.None` when
+/// the variant doesn't apply.
+pub fn tailwind.apply_variant_fn(f: tailwind.VariantFn, node: tailwind.Node, v: tailwind.Variant, ds: tailwind.DesignSystem) -> Option<tailwind.Node> {
+    match f {
+        .Not => vr_not(node, v),
+        .Group => vr_group_or_peer(node, v, "group"),
+        .Peer => vr_group_or_peer(node, v, "peer"),
+        .In => {
+            if vr_modifier(v).is_some() { return .None }
+            vr_edit_all(node, .In)
+        },
+        .Has => {
+            if vr_modifier(v).is_some() { return .None }
+            vr_edit_all(node, .Has)
+        },
+        .Aria => {
+            let .Functional { value: .Some(value), modifier: .None, .. } = v else { return .None }
+            let selector = match value {
+                .Arbitrary { value: a } => "[aria-${vr_quote_attribute_value(a)}]",
+                .Named { value: n } => "[aria-${n}=\"true\"]",
+            }
+            if !vr_is_attribute_selector(selector) { return .None }
+            .Some(vr_wrap(node, "&${selector}"))
+        },
+        .Data => {
+            let .Functional { value: .Some(value), modifier: .None, .. } = v else { return .None }
+            let selector = "[data-${vr_quote_attribute_value(variant_value(value))}]"
+            if !vr_is_attribute_selector(selector) { return .None }
+            .Some(vr_wrap(node, "&${selector}"))
+        },
+        .Nth { pseudo } => {
+            let .Functional { value: .Some(value), modifier: .None, .. } = v else { return .None }
+            // Only numeric bare values are allowed
+            if value is .Named { value: n } { if !tailwind.is_positive_integer(n) { return .None } }
+            .Some(vr_wrap(node, "&:${pseudo}(${variant_value(value)})"))
+        },
+        .Supports => vr_supports(node, v),
+        .MaxWidth => {
+            if vr_modifier(v).is_some() { return .None }
+            let .Some(value) = vr_breakpoint(v, ds.theme) else { return .None }
+            .Some(vr_wrap(node, "@media (width < ${value})"))
+        },
+        .MinWidth => {
+            if vr_modifier(v).is_some() { return .None }
+            let .Some(value) = vr_breakpoint(v, ds.theme) else { return .None }
+            .Some(vr_wrap(node, "@media (width >= ${value})"))
+        },
+        .ContainerMax => vr_container(node, v, ds.theme, "<"),
+        .ContainerMin => vr_container(node, v, ds.theme, ">="),
+        .Content { pseudo } => {
+            let property = tailwind.at_rule("@property", "--tw-content", [
+                tailwind.decl("syntax", "\"*\""),
+                tailwind.decl("initial-value", "\"\""),
+                tailwind.decl("inherits", "false"),
+            ])
+            let nodes: Vec<tailwind.Node> = [tailwind.at_root([property]), tailwind.decl("content", "var(--tw-content)")]
+            for n in tailwind.nodes_of(node) { nodes.push(n.clone()) }
+            .Some(tailwind.with_nodes(node, [tailwind.style_rule("&::${pseudo}", nodes)]))
+        },
+        .BreakpointOrder { .. } => .None,
+        .ContainerOrder { .. } => .None,
+        // `custom_variants.blood`
+        .Empty => cv_apply_variant_fn(f, node, ds),
+        .CustomSelectors { .. } => cv_apply_variant_fn(f, node, ds),
+        .CustomBody { .. } => cv_apply_variant_fn(f, node, ds),
+    }
+}
+
+/// Variants `a` and `z` of one group, in order by the group's function `f`.
+pub fn tailwind.compare_variant_fn(f: tailwind.VariantFn, a: tailwind.Variant, z: tailwind.Variant, theme: tailwind.Theme) -> Ordering {
+    match f {
+        .BreakpointOrder { ascending } => vr_compare_breakpoint_variants(vr_breakpoint(a, theme), vr_breakpoint(z, theme), ascending),
+        .ContainerOrder { ascending } => vr_compare_breakpoint_variants(vr_container_width(a, theme), vr_container_width(z, theme), ascending),
+        _ => .Equal,
+    }
+}
+
+// ---- helpers of the variants' functions ----
+
+/// Rule `node` with its nodes in a rule of `selector` (an at-rule when it starts with `@`).
+priv fn vr_wrap(node: tailwind.Node, selector: str) -> tailwind.Node {
+    tailwind.with_nodes(node, [tailwind.rule(selector, tailwind.nodes_of(node))])
+}
+
+/// The modifier of variant `v`.
+priv fn vr_modifier(v: tailwind.Variant) -> Option<tailwind.Modifier> {
+    match v {
+        .Functional { modifier, .. } => modifier.clone(),
+        .Compound { modifier, .. } => modifier.clone(),
+        _ => .None,
+    }
+}
+
+/// `node` with `nodes` in place of its own, for any node that has them.
+priv fn vr_rebuild(node: tailwind.Node, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    match node {
+        .Context { source, .. } => tailwind.Node.Context { source: source.clone(), nodes },
+        .AtRoot { .. } => tailwind.Node.AtRoot { nodes },
+        other => tailwind.with_nodes(other, nodes),
+    }
+}
+
+/// The nodes of any node that has them.
+priv fn vr_children(node: tailwind.Node) -> Vec<tailwind.Node> {
+    match node {
+        .Context { nodes, .. } => nodes.clone(),
+        .AtRoot { nodes } => nodes.clone(),
+        other => tailwind.nodes_of(other),
+    }
+}
+
+/// How `group-*`, `peer-*`, `in-*` and `has-*` change the selectors of the variant they take.
+priv enum VrEdit {
+    Group { selector: str },
+    Peer { selector: str },
+    In,
+    Has,
+}
+
+priv fn vr_edit_selector(e: VrEdit, selector: str) -> str {
+    match e {
+        .Group { selector: g } => ":is(${vr_is_list(selector.replace("&", g))} &)",
+        .Peer { selector: p } => ":is(${vr_is_list(selector.replace("&", p))} ~ &)",
+        // Replace `&` in target variant with `*`, so variants like `&:hover` become
+        // `:where(*:hover) &`. The `*` will often be optimized away.
+        .In => ":where(${selector.replace("&", "*")}) &",
+        .Has => "&:has(${selector.replace("&", "*")})",
+    }
+}
+
+/// `selector`, in `:is(…)` when it's a selector list, so it matches as the list did.
+priv fn vr_is_list(selector: str) -> str {
+    if tailwind.segment(selector, ',').len() > 1 { ":is(${selector})" } else { selector.clone() }
+}
+
+/// `group-*` and `peer-*`: `&` of the variant's selector is the `.group` (`.peer`), named by the
+/// modifier.
+priv fn vr_group_or_peer(node: tailwind.Node, v: tailwind.Variant, name: str) -> Option<tailwind.Node> {
+    let .Compound { variant, modifier, .. } = v else { return .None }
+    if variant.get() is .Arbitrary { relative: true, .. } { return .None }
+    let selector = match modifier {
+        .Some(m) => ":where(.${name}\\/${modifier_value(m)})",
+        .None => ":where(.${name})",
+    }
+    let e: VrEdit = if name == "group" { .Group { selector } } else { .Peer { selector } }
+    vr_edit_all(node, e)
+}
+
+/// `node` with the selector of each style rule in it edited by `e`; `.None` when it has none, or
+/// one nested in another.
+priv fn vr_edit_all(node: tailwind.Node, e: VrEdit) -> Option<tailwind.Node> {
+    let applied = false
+    let .Some(out) = vr_edit_rules(node, e, false, mut applied) else { return .None }
+    if !applied { return .None }
+    .Some(out)
+}
+
+priv fn vr_edit_rules(node: tailwind.Node, e: VrEdit, in_rule: bool, mut applied: bool) -> Option<tailwind.Node> {
+    match node {
+        .Rule { selector, nodes } => {
+            // Throw out any candidates with variants using nested style rules
+            if in_rule { return .None }
+            applied = true
+            let out: Vec<tailwind.Node> = []
+            for c in nodes {
+                let .Some(n) = vr_edit_rules(c, e, true, mut applied) else { return .None }
+                out.push(n)
+            }
+            .Some(tailwind.Node.Rule { selector: vr_edit_selector(e, selector), nodes: out })
+        },
+        .Decl { .. } => .Some(node.clone()),
+        .Comment { .. } => .Some(node.clone()),
+        other => {
+            let out: Vec<tailwind.Node> = []
+            for c in vr_children(other) {
+                let .Some(n) = vr_edit_rules(c, e, in_rule, mut applied) else { return .None }
+                out.push(n)
+            }
+            .Some(vr_rebuild(other, out))
+        },
+    }
+}
+
+// ---- not-* ----
+
+/// `not-*`: the rule and at-rule the innermost empty rule of `node` is in, negated, as siblings.
+priv fn vr_not(node: tailwind.Node, v: tailwind.Variant) -> Option<tailwind.Node> {
+    let .Compound { variant, modifier, .. } = v else { return .None }
+    if variant.get() is .Arbitrary { relative: true, .. } { return .None }
+    if modifier.is_some() { return .None }
+    let leaves: Vec<Vec<tailwind.Node>> = []
+    vr_leaves(node, [], mut leaves)
+    let result: Option<tailwind.Node> = .None
+    for path in leaves {
+        let at_rules: Vec<tailwind.Node> = [n.clone() for n in path if n is .AtRule { .. }]
+        let style_rules: Vec<tailwind.Node> = [n.clone() for n in path if n is .Rule { .. }]
+        // Throw out any candidates with variants using nested style rules
+        if at_rules.len() > 1 || style_rules.len() > 1 { break }
+        let rules: Vec<tailwind.Node> = []
+        for r in style_rules {
+            let .Rule { selector, .. } = r else { continue }
+            let .Some(s) = vr_negate_selector(selector) else { return .None }
+            rules.push(tailwind.style_rule(s, []))
+        }
+        for r in at_rules {
+            let .Some(a) = vr_negate_at_rule(r) else { return .None }
+            rules.push(a)
+        }
+        result = .Some(tailwind.style_rule("&", rules))
+    }
+    let .Some(out) = result else { return .None }
+    // TODO (Tailwind's): Tweak group, peer, has to ignore intermediate `&` selectors (maybe?)
+    if out is .Rule { selector, nodes } && selector == "&" && nodes.len() == 1 { return .Some(nodes[0].clone()) }
+    .Some(out)
+}
+
+/// The path to each empty rule or at-rule in `node`, outermost first, in the order they come.
+priv fn vr_leaves(node: tailwind.Node, path: Vec<tailwind.Node>, mut out: Vec<Vec<tailwind.Node>>) {
+    let children = vr_children(node)
+    let is_rule = node is .Rule { .. } || node is .AtRule { .. }
+    let here = path.clone()
+    here.push(vr_rebuild(node, []))
+    if is_rule && children.is_empty() {
+        out.push(here)
+        return
+    }
+    for c in children { vr_leaves(c, here, mut out) }
+}
+
+priv fn vr_negate_selector(selector: str) -> Option<str> {
+    if selector.contains("::") { return .None }
+    // Replace `&` in target variant with `*`, so variants like `&:hover` become
+    // `&:not(*:hover)`. The `*` will often be optimized away.
+    let selectors: Vec<str> = [s.replace("&", "*") for s in tailwind.segment(selector, ',')]
+    .Some("&:not(${std.text.join(selectors, ", ")})")
+}
+
+priv fn vr_negate_at_rule(rule: tailwind.Node) -> Option<tailwind.Node> {
+    let .AtRule { name, params, .. } = rule else { return .None }
+    if !tailwind.one_of(name, ["@media", "@supports", "@container"]) { return .None }
+    let conditions = tailwind.segment(params, ',')
+    // We don't support things like `@media screen, print` because the negation would be
+    // `@media not screen and print` and we don't want to deal with that complexity.
+    if conditions.len() > 1 { return .None }
+    let negated: Vec<str> = [vr_negate_condition(name, c) for c in conditions]
+    .Some(tailwind.at_rule(name, std.text.join(negated, ", "), []))
+}
+
+priv fn vr_negate_condition(name: str, condition: str) -> str {
+    if name == "@container" {
+        let ast = tailwind.parse_value(condition.trim())
+        let n = ast.len()
+        // @container {query}
+        if n >= 1 && ast[0] is .Function { .. } { return "not ${condition}" }
+        // @container not {query}: drop the leading `not` and separator
+        if n >= 3 && ast[0] is .Word { value: w } && w == "not" && ast[2] is .Function { .. } {
+            return tailwind.value_to_css(ast.slice(2, n))
+        }
+        // @container {name} not {query}: drop the `not` and separator
+        if n >= 5 && ast[0] is .Word { .. } && ast[2] is .Word { value: w } && w == "not" && ast[4] is .Function { .. } {
+            let out = ast.slice(0, 2)
+            for x in ast.slice(4, n) { out.push(x.clone()) }
+            return tailwind.value_to_css(out)
+        }
+        // @container {name} {query}: a separator and a `not` after the name
+        if n >= 3 && ast[0] is .Word { value: w } && w != "not" && ast[2] is .Function { .. } {
+            let out: Vec<tailwind.Value> = [ast[0].clone(), tailwind.Value.Separator { value: " " }, tailwind.Value.Word { value: "not" }]
+            for x in ast.slice(1, n) { out.push(x.clone()) }
+            return tailwind.value_to_css(out)
+        }
+        return "not ${condition}"
+    }
+    let c = condition.trim()
+    let parts = tailwind.segment(c, ' ')
+    // @media not {query}, @supports not {query}
+    if parts[0] == "not" { return std.text.join(parts.slice(1, parts.len()), " ") }
+    "not ${c}"
+}
+
+// ---- supports-* ----
+
+priv fn vr_supports(node: tailwind.Node, v: tailwind.Variant) -> Option<tailwind.Node> {
+    let .Functional { value: .Some(vv), modifier: .None, .. } = v else { return .None }
+    let value = variant_value(vv)
+    // When the value starts with `not()`, `selector()`, `font-tech()`, or other functions, we can
+    // use the value as-is.
+    if vr_starts_with_function(value) {
+        // Chrome has a bug where `(condition1)or(condition2)` is not valid, but
+        // `(condition1) or (condition2)` is supported.
+        let changed = false
+        let ast = vr_space_operators(tailwind.parse_value(value), mut changed)
+        let query = if changed { tailwind.value_to_css(ast) } else { value }
+        return .Some(tailwind.with_nodes(node, [tailwind.at_rule("@supports", query, tailwind.nodes_of(node))]))
+    }
+    // `supports-[display]` is a shorthand for `@supports (display: var(--tw))`
+    if !value.contains(":") { value = "${value}: var(--tw)" }
+    // `supports-[display:flex]` is `@supports (display: flex)`; wrap also when only the last
+    // character is a paren, as when testing a custom property.
+    if value.byte(0) != '(' || value.byte(value.len() - 1) != ')' { value = "(${value})" }
+    .Some(tailwind.with_nodes(node, [tailwind.at_rule("@supports", value, tailwind.nodes_of(node))]))
+}
+
+/// Whether `value` starts as `/^[\w-]*\s*\(/` does: a function, or a paren.
+priv fn vr_starts_with_function(value: str) -> bool {
+    let i: u64 = 0
+    while i < value.len() {
+        let c = value.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { break }
+        i += 1
+    }
+    while i < value.len() && vr_is_space(value.byte(i)) { i += 1 }
+    i < value.len() && value.byte(i) == '('
+}
+
+/// `nodes` with the functions `and`, `or` and `not` spaced out, but not in `selector(…)`.
+priv fn vr_space_operators(nodes: Vec<tailwind.Value>, mut changed: bool) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        match n {
+            .Function { value: name, nodes: args } => {
+                // Leave selectors as-is, they could contain `selector(a:not(b))`, and in this case
+                // we don't want the space around the `not`.
+                if name == "selector" { out.push(n.clone()); continue }
+                let new_name = name.clone()
+                if tailwind.one_of(name, ["and", "or", "not"]) {
+                    changed = true
+                    new_name = " ${name} "
+                }
+                out.push(tailwind.Value.Function { value: new_name, nodes: vr_space_operators(args, mut changed) })
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+priv fn vr_is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12u8 }
+
+// ---- breakpoints and container queries ----
+
+/// The breakpoint of `sm`, `min-md` or `max-[600px]`: `.None` without one, or with a modifier.
+priv fn vr_breakpoint(v: tailwind.Variant, theme: tailwind.Theme) -> Option<str> {
+    match v {
+        .Static { root } => theme.resolve_value(.Some(root.clone()), ["--breakpoint"]),
+        .Functional { value: .Some(value), modifier: .None, .. } => {
+            let resolved: Option<str> = match value {
+                .Arbitrary { value: a } => .Some(a.clone()),
+                .Named { value: n } => theme.resolve_value(.Some(n.clone()), ["--breakpoint"]),
+            }
+            vr_usable(resolved)
+        },
+        _ => .None,
+    }
+}
+
+/// The width of container query `@md` or `@min-[600px]`.
+priv fn vr_container_width(v: tailwind.Variant, theme: tailwind.Theme) -> Option<str> {
+    let .Functional { value: .Some(value), .. } = v else { return .None }
+    let resolved: Option<str> = match value {
+        .Arbitrary { value: a } => .Some(a.clone()),
+        .Named { value: n } => theme.resolve_value(.Some(n.clone()), ["--container"]),
+    }
+    vr_usable(resolved)
+}
+
+/// `value`, unless it's empty or holds a `var(…)`.
+priv fn vr_usable(value: Option<str>) -> Option<str> {
+    let .Some(s) = value else { return .None }
+    if s.is_empty() || s.contains("var(") { return .None }
+    .Some(s.clone())
+}
+
+priv fn vr_container(node: tailwind.Node, v: tailwind.Variant, theme: tailwind.Theme, op: str) -> Option<tailwind.Node> {
+    let .Some(value) = vr_container_width(v, theme) else { return .None }
+    let params = match vr_modifier(v) {
+        .Some(m) => "${modifier_value(m)} (width ${op} ${value})",
+        .None => "(width ${op} ${value})",
+    }
+    .Some(tailwind.with_nodes(node, [tailwind.at_rule("@container", params, tailwind.nodes_of(node))]))
+}
+
+/// Tailwind's `compareBreakpointVariants`: variants without a value first (`asc`) or last.
+priv fn vr_compare_breakpoint_variants(a: Option<str>, z: Option<str>, ascending: bool) -> Ordering {
+    let .Some(x) = a else { return if ascending { .Less } else { .Greater } }
+    let .Some(y) = z else { return if ascending { .Greater } else { .Less } }
+    tailwind.compare_breakpoints(x, y, ascending)
+}
+
+// ---- attribute selectors ----
+
+/// `input` with the value after its `=` quoted: `state=open` is `state="open"`.
+priv fn vr_quote_attribute_value(input: str) -> str {
+    if !input.contains("=") { return input.clone() }
+    let parts = tailwind.segment(input, '=')
+    let attribute = parts[0].clone()
+    let value = std.text.join(parts.slice(1, parts.len()), "=").trim()
+    // If the value is already quoted, skip.
+    if !value.is_empty() && (value.byte(0) == '\'' || value.byte(0) == '"') { return input.clone() }
+    // Handle case sensitivity flags on unescaped values
+    let n = value.len()
+    if n > 1 {
+        let t = value.byte(n - 1)
+        if value.byte(n - 2) == ' ' && (t == 'i' || t == 'I' || t == 's' || t == 'S') {
+            return "${attribute}=\"${value[0..n - 2]}\" ${value[n - 1..n]}"
+        }
+    }
+    "${attribute}=\"${value}\""
+}
+
+/// Whether `input` is an attribute selector: `attribute-selector-parser.ts`'s `parse` isn't null.
+priv fn vr_is_attribute_selector(input: str) -> bool {
+    let n = input.len()
+    // Must start with `[` and end with `]`
+    if n < 1 || input.byte(0) != '[' || input.byte(n - 1) != ']' { return false }
+    let end = n - 1
+    let i: u64 = 1
+    while i < n && vr_is_ascii_space(input.byte(i)) { i += 1 }
+    // Attribute name, e.g.: [data-foo]
+    let start = i
+    while i < end {
+        let c = input.byte(i)
+        // Skip escaped character
+        if c == '\\' { i += 2; continue }
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128u8 { i += 1; continue }
+        break
+    }
+    if start == i || i > end { return false }
+    while i < n && vr_is_ascii_space(input.byte(i)) { i += 1 }
+    if i == end { return true }
+    // Operator, e.g.: [data-foo*=value]
+    let c = input.byte(i)
+    if c == '=' {
+        i += 1
+    } else if (c == '~' || c == '|' || c == '^' || c == '$' || c == '*') && i + 1 < n && input.byte(i + 1) == '=' {
+        i += 2
+    } else {
+        return false
+    }
+    while i < n && vr_is_ascii_space(input.byte(i)) { i += 1 }
+    // An operator without a value
+    if i == end { return false }
+    let q = input.byte(i)
+    if q == '\'' || q == '"' {
+        i += 1
+        let j = i
+        while j < end {
+            let cur = input.byte(j)
+            // Found ending quote
+            if cur == q { i = j + 1 } else if cur == '\\' { j += 1 }
+            j += 1
+        }
+    } else {
+        // Keep going until we find whitespace or the end
+        while i < end && !vr_is_ascii_space(input.byte(i)) { i += 1 }
+    }
+    while i < n && vr_is_ascii_space(input.byte(i)) { i += 1 }
+    if i == end { return true }
+    // Sensitivity, e.g.: [data-foo=value i]
+    let s = if i < n { input.byte(i) } else { 0u8 }
+    if !(s == 'i' || s == 'I' || s == 's' || s == 'S') { return false }
+    i += 1
+    while i < n && vr_is_ascii_space(input.byte(i)) { i += 1 }
+    // Nothing may follow the sensitivity
+    i == end
+}
+
+priv fn vr_is_ascii_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// `nodes` of rule `node` replaced.
+pub fn tailwind.with_nodes(node: tailwind.Node, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    match node {
+        .Rule { selector, .. } => tailwind.Node.Rule { selector: selector.clone(), nodes },
+        .AtRule { name, params, .. } => tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes },
+        other => other.clone(),
+    }
+}
+
+/// The nodes of rule `node`.
+pub fn tailwind.nodes_of(node: tailwind.Node) -> Vec<tailwind.Node> {
+    match node {
+        .Rule { nodes, .. } => nodes.clone(),
+        .AtRule { nodes, .. } => nodes.clone(),
+        _ => [],
+    }
+}
+
+/// Variant `def` applied to rule `node`.
+pub fn tailwind.apply_def(def: tailwind.VariantDef, node: tailwind.Node, v: tailwind.Variant, ds: tailwind.DesignSystem) -> Option<tailwind.Node> {
+    match def.apply {
+        .Each { selectors } => {
+            let inner = tailwind.nodes_of(node)
+            let out: Vec<tailwind.Node> = []
+            for s in selectors { out.push(tailwind.rule(s, inner.clone())) }
+            .Some(tailwind.with_nodes(node, out))
+        },
+        .Nested { selectors } => {
+            let inner = tailwind.nodes_of(node)
+            let i = selectors.len()
+            while i > 0 {
+                i -= 1
+                inner = [tailwind.rule(selectors[i], inner)]
+            }
+            .Some(tailwind.with_nodes(node, inner))
+        },
+        .Custom { f } => tailwind.apply_variant_fn(f, node, v, ds),
+    }
+}
+
+/// A variant that puts the rule's nodes in each of `selectors`.
+pub fn tailwind.DesignSystem.static_variant(mut ds: tailwind.DesignSystem, name: str, selectors: Vec<str>) {
+    let order = ds.next_order()
+    ds.variant(name, tailwind.VariantDef { kind: .Static, order, apply: .Each { selectors: selectors.clone() }, compounds: tailwind.compounds_for_selectors(selectors) })
+}
+
+/// A variant that puts the rule's nodes in each of `selectors`, making rules of `compounds`.
+priv fn vr_static(mut ds: tailwind.DesignSystem, name: str, selectors: Vec<str>, compounds: tailwind.Compounds) {
+    let order = ds.next_order()
+    ds.variant(name, tailwind.VariantDef { kind: .Static, order, apply: .Each { selectors: selectors.clone() }, compounds })
+}
+
+/// A variant of kind `kind` applied by `f`, making rules of `compounds`, sorting with `order`.
+priv fn vr_fn(mut ds: tailwind.DesignSystem, name: str, kind: tailwind.VariantKind, f: tailwind.VariantFn, order: u64, compounds: tailwind.Compounds, compare: Option<tailwind.VariantFn>) {
+    ds.variant(name, tailwind.VariantDef { kind, order, apply: .Custom { f: f.clone() }, compounds, compare: compare.clone() })
+}
+
+/// A compound variant applied by `f`, taking variants that make rules of `with`.
+priv fn vr_compound(mut ds: tailwind.DesignSystem, name: str, with: tailwind.Compounds, f: tailwind.VariantFn) {
+    let order = ds.next_order()
+    ds.variant(name, tailwind.VariantDef { kind: .Compound, order, apply: .Custom { f: f.clone() }, compounds_with: with })
+}
+
+/// A functional variant applied by `f`, making rules of `compounds`.
+priv fn vr_functional(mut ds: tailwind.DesignSystem, name: str, f: tailwind.VariantFn, compounds: tailwind.Compounds) {
+    let order = ds.next_order()
+    vr_fn(mut ds, name, .Functional, f, order, compounds, .None)
+}
+
+/// Tailwind's variants (`createVariants`), in its order.
+pub fn tailwind.register_variants(mut ds: tailwind.DesignSystem) {
+    let never = tailwind.Compounds {}
+    let at_rules = tailwind.Compounds { at_rules: true }
+    let style_rules = tailwind.Compounds { style_rules: true }
+    vr_static(mut ds, "*", [":is(& > *)"], never)
+    vr_static(mut ds, "**", [":is(& *)"], never)
+    vr_compound(mut ds, "not", tailwind.Compounds { at_rules: true, style_rules: true }, .Not)
+    vr_compound(mut ds, "group", style_rules, .Group)
+    vr_compound(mut ds, "peer", style_rules, .Peer)
+
+    ds.static_variant("first-letter", ["&::first-letter"])
+    ds.static_variant("first-line", ["&::first-line"])
+    ds.static_variant("marker", ["& *::marker", "&::marker", "& *::-webkit-details-marker", "&::-webkit-details-marker"])
+    ds.static_variant("selection", ["& *::selection", "&::selection"])
+    ds.static_variant("file", ["&::file-selector-button"])
+    ds.static_variant("placeholder", ["&::placeholder"])
+    ds.static_variant("backdrop", ["&::backdrop"])
+    ds.static_variant("details-content", ["&::details-content"])
+    for pseudo in ["before", "after"] {
+        let order = ds.next_order()
+        vr_fn(mut ds, pseudo, .Static, .Content { pseudo: pseudo.clone() }, order, never, .None)
+    }
+
+    // Positional
+    ds.static_variant("first", ["&:first-child"])
+    ds.static_variant("last", ["&:last-child"])
+    ds.static_variant("only", ["&:only-child"])
+    ds.static_variant("odd", ["&:nth-child(odd)"])
+    ds.static_variant("even", ["&:nth-child(even)"])
+    ds.static_variant("first-of-type", ["&:first-of-type"])
+    ds.static_variant("last-of-type", ["&:last-of-type"])
+    ds.static_variant("only-of-type", ["&:only-of-type"])
+
+    // State
+    ds.static_variant("visited", ["&:visited"])
+    ds.static_variant("target", ["&:target"])
+    ds.static_variant("open", ["&:is([open], :popover-open, :open)"])
+
+    // Forms
+    ds.static_variant("default", ["&:default"])
+    ds.static_variant("checked", ["&:checked"])
+    ds.static_variant("indeterminate", ["&:indeterminate"])
+    ds.static_variant("placeholder-shown", ["&:placeholder-shown"])
+    ds.static_variant("autofill", ["&:autofill"])
+    ds.static_variant("optional", ["&:optional"])
+    ds.static_variant("required", ["&:required"])
+    ds.static_variant("valid", ["&:valid"])
+    ds.static_variant("invalid", ["&:invalid"])
+    ds.static_variant("user-valid", ["&:user-valid"])
+    ds.static_variant("user-invalid", ["&:user-invalid"])
+    ds.static_variant("in-range", ["&:in-range"])
+    ds.static_variant("out-of-range", ["&:out-of-range"])
+    ds.static_variant("read-only", ["&:read-only"])
+
+    // Content
+    ds.static_variant("empty", ["&:empty"])
+
+    // Interactive
+    ds.static_variant("focus-within", ["&:focus-within"])
+    let hover = ds.next_order()
+    ds.variant("hover", tailwind.VariantDef { kind: .Static, order: hover, apply: .Nested { selectors: ["&:hover", "@media (hover: hover)"] } })
+    ds.static_variant("focus", ["&:focus"])
+    ds.static_variant("focus-visible", ["&:focus-visible"])
+    ds.static_variant("active", ["&:active"])
+    ds.static_variant("enabled", ["&:enabled"])
+    ds.static_variant("disabled", ["&:disabled"])
+
+    ds.static_variant("inert", ["&:is([inert], [inert] *)"])
+
+    vr_compound(mut ds, "in", style_rules, .In)
+    vr_compound(mut ds, "has", style_rules, .Has)
+    vr_functional(mut ds, "aria", .Aria, style_rules)
+    vr_functional(mut ds, "data", .Data, style_rules)
+    vr_functional(mut ds, "nth", .Nth { pseudo: "nth-child" }, style_rules)
+    vr_functional(mut ds, "nth-last", .Nth { pseudo: "nth-last-child" }, style_rules)
+    vr_functional(mut ds, "nth-of-type", .Nth { pseudo: "nth-of-type" }, style_rules)
+    vr_functional(mut ds, "nth-last-of-type", .Nth { pseudo: "nth-last-of-type" }, style_rules)
+    vr_functional(mut ds, "supports", .Supports, at_rules)
+
+    ds.static_variant("motion-safe", ["@media (prefers-reduced-motion: no-preference)"])
+    ds.static_variant("motion-reduce", ["@media (prefers-reduced-motion: reduce)"])
+    ds.static_variant("contrast-more", ["@media (prefers-contrast: more)"])
+    ds.static_variant("contrast-less", ["@media (prefers-contrast: less)"])
+
+    // Breakpoints: `max-*`, then `sm`… and `min-*`, each group sorted by the breakpoints' values
+    let max = ds.next_order()
+    vr_fn(mut ds, "max", .Functional, .MaxWidth, max, at_rules, .Some(.BreakpointOrder { ascending: false }))
+    let min = ds.next_order()
+    let ascending: Option<tailwind.VariantFn> = .Some(.BreakpointOrder { ascending: true })
+    for (k, value) in ds.theme.namespace("--breakpoint") {
+        let .Some(key) = k else { continue }
+        ds.variant(key, tailwind.VariantDef { kind: .Static, order: min, apply: .Each { selectors: ["@media (width >= ${value})"] }, compounds: at_rules, compare: ascending.clone() })
+    }
+    vr_fn(mut ds, "min", .Functional, .MinWidth, min, at_rules, ascending)
+
+    // Container queries: `@max-*`, then `@*` and `@min-*`
+    let cmax = ds.next_order()
+    vr_fn(mut ds, "@max", .Functional, .ContainerMax, cmax, at_rules, .Some(.ContainerOrder { ascending: false }))
+    let cmin = ds.next_order()
+    vr_fn(mut ds, "@", .Functional, .ContainerMin, cmin, at_rules, .Some(.ContainerOrder { ascending: true }))
+    vr_fn(mut ds, "@min", .Functional, .ContainerMin, cmin, at_rules, .Some(.ContainerOrder { ascending: true }))
+
+    ds.static_variant("portrait", ["@media (orientation: portrait)"])
+    ds.static_variant("landscape", ["@media (orientation: landscape)"])
+
+    ds.static_variant("ltr", ["&:where(:dir(ltr), [dir=\"ltr\"], [dir=\"ltr\"] *)"])
+    ds.static_variant("rtl", ["&:where(:dir(rtl), [dir=\"rtl\"], [dir=\"rtl\"] *)"])
+
+    ds.static_variant("dark", ["@media (prefers-color-scheme: dark)"])
+
+    ds.static_variant("starting", ["@starting-style"])
+
+    ds.static_variant("print", ["@media print"])
+
+    ds.static_variant("forced-colors", ["@media (forced-colors: active)"])
+
+    ds.static_variant("inverted-colors", ["@media (inverted-colors: inverted)"])
+
+    ds.static_variant("pointer-none", ["@media (pointer: none)"])
+    ds.static_variant("pointer-coarse", ["@media (pointer: coarse)"])
+    ds.static_variant("pointer-fine", ["@media (pointer: fine)"])
+    ds.static_variant("any-pointer-none", ["@media (any-pointer: none)"])
+    ds.static_variant("any-pointer-coarse", ["@media (any-pointer: coarse)"])
+    ds.static_variant("any-pointer-fine", ["@media (any-pointer: fine)"])
+
+    ds.static_variant("noscript", ["@media (scripting: none)"])
+}
+
+// ---- order ----
+
+/// A variant as text, to tell variants apart.
+pub fn tailwind.variant_key(v: tailwind.Variant) -> str {
+    match v {
+        .Arbitrary { selector, .. } => "[${selector}]",
+        .Static { root } => root.clone(),
+        .Functional { root, value, modifier } => "${root}-${vvalue(value)}${modifier_key(modifier)}",
+        .Compound { root, modifier, variant } => "${root}-${tailwind.variant_key(variant.get())}${modifier_key(modifier)}",
+    }
+}
+
+priv fn vvalue(v: Option<tailwind.VariantValue>) -> str {
+    match v { .None => "", .Some(.Named { value }) => value.clone(), .Some(.Arbitrary { value }) => "[${value}]" }
+}
+
+priv fn modifier_key(m: Option<tailwind.Modifier>) -> str {
+    match m { .None => "", .Some(.Named { value }) => "/${value}", .Some(.Arbitrary { value }) => "/[${value}]" }
+}
+
+/// The root of variant `v`: `group` of `group-hover`; `""` for an arbitrary one.
+pub fn tailwind.variant_root(v: tailwind.Variant) -> str {
+    match v { .Arbitrary { .. } => "", .Static { root } => root.clone(), .Functional { root, .. } => root.clone(), .Compound { root, .. } => root.clone() }
+}
+
+/// Variants in Tailwind's order: by where they were registered, then by their values.
+pub fn tailwind.compare_variants(a: tailwind.Variant, z: tailwind.Variant, ds: tailwind.DesignSystem) -> Ordering {
+    if tailwind.variant_key(a) == tailwind.variant_key(z) { return .Equal }
+    let aa = a is .Arbitrary { .. }
+    let za = z is .Arbitrary { .. }
+    if aa && za { return if tailwind.variant_key(a) < tailwind.variant_key(z) { .Less } else { .Greater } }
+    if aa { return .Greater }
+    if za { return .Less }
+    let ao = order_of(ds, tailwind.variant_root(a))
+    let zo = order_of(ds, tailwind.variant_root(z))
+    if ao != zo { return if ao < zo { .Less } else { .Greater } }
+    if a is .Compound { variant: av, modifier: am, .. } && z is .Compound { variant: zv, modifier: zm, .. } {
+        let o = tailwind.compare_variants(av.get(), zv.get(), ds)
+        if o != .Equal { return o }
+        if am is .Some(x) {
+            if zm is .Some(y) { return if modifier_value(x) < modifier_value(y) { .Less } else { .Greater } }
+            return .Greater
+        }
+        return if zm.is_some() { .Less } else { .Equal }
+    }
+    if ds.variants.get_view(tailwind.variant_root(a)) is .Some(def) {
+        if def.compare is .Some(f) { return tailwind.compare_variant_fn(f, a, z, ds.theme) }
+    }
+    let ar = tailwind.variant_root(a)
+    let zr = tailwind.variant_root(z)
+    if ar != zr { return if ar < zr { .Less } else { .Greater } }
+    let .Functional { value: avalue, .. } = a else { return .Equal }
+    let .Functional { value: zvalue, .. } = z else { return .Equal }
+    let .Some(x) = avalue else { return .Less }
+    let .Some(y) = zvalue else { return .Greater }
+    match (x, y) {
+        (.Arbitrary { .. }, .Named { .. }) => .Greater,
+        (.Named { .. }, .Arbitrary { .. }) => .Less,
+        _ => if variant_value(x) < variant_value(y) { .Less } else { .Greater },
+    }
+}
+
+priv fn modifier_value(m: tailwind.Modifier) -> str { match m { .Named { value } => value.clone(), .Arbitrary { value } => value.clone() } }
+
+priv fn variant_value(v: tailwind.VariantValue) -> str { match v { .Named { value } => value.clone(), .Arbitrary { value } => value.clone() } }
+
+priv fn order_of(ds: tailwind.DesignSystem, root: str) -> u64 {
+    let .Some(v) = ds.variants.get_view(root) else { return 0 }
+    v.order
+}
+

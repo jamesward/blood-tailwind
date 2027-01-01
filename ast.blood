@@ -1,0 +1,140 @@
+/// Stylesheets as Tailwind's compiler holds them (`ast.ts`): rules, at-rules, declarations and
+/// comments, and how they're written out.
+namespace tailwind
+
+/// A node of a stylesheet.
+pub enum tailwind.Node {
+    /// `selector { nodes }`
+    Rule { selector: str, nodes: Vec<tailwind.Node> },
+    /// `@name params { nodes }`, or `@name params;` without nodes.
+    AtRule { name: str, params: str, nodes: Vec<tailwind.Node> },
+    /// `property: value`, `!important` when `important`.
+    Decl { property: str, value: str, important: bool },
+    /// `/*value*/`
+    Comment { value: str },
+    /// Nodes that go to the stylesheet's top level, after everything else: a utility's
+    /// `@property` rules.
+    AtRoot { nodes: Vec<tailwind.Node> },
+    /// Nodes marked with where they came from: `variant` for a variant's body, `user` for what's
+    /// put in one. Only its nodes are written out.
+    Context { source: str, nodes: Vec<tailwind.Node> },
+}
+
+/// A declaration.
+pub fn tailwind.decl(property: str, value: str) -> tailwind.Node {
+    tailwind.Node.Decl { property: property.clone(), value: value.clone(), important: false }
+}
+
+/// A style rule, or an at-rule when `selector` starts with `@`, as Tailwind's `rule()`.
+pub fn tailwind.rule(selector: str, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    if selector.starts_with("@") { return tailwind.parse_at_rule(selector, move nodes) }
+    tailwind.Node.Rule { selector: selector.clone(), nodes: nodes }
+}
+
+/// An at-rule.
+pub fn tailwind.at_rule(name: str, params: str, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: nodes }
+}
+
+/// `@name params` split at the first space, tab or `(` after the name.
+pub fn tailwind.parse_at_rule(buffer: str, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    let name = buffer.clone()
+    let params = ""
+    // '@page'.length: the shortest at-rule name that takes params
+    for i in 5..buffer.len() {
+        let c = buffer.byte(i)
+        if c == ' ' || c == '\t' || c == '(' {
+            name = buffer[0..i].clone()
+            params = buffer[i..buffer.len()].clone()
+            break
+        }
+    }
+    tailwind.Node.AtRule { name: name.trim(), params: params.trim(), nodes: nodes }
+}
+
+/// `@property ident { syntax; inherits: false; initial-value }`, as Tailwind's utilities register
+/// the custom properties they use.
+pub fn tailwind.property(ident: str, initial: Option<str>, syntax: Option<str>) -> tailwind.Node {
+    let nodes: Vec<tailwind.Node> = [
+        tailwind.decl("syntax", match syntax { .Some(s) => "\"${s}\"", .None => "\"*\"" }),
+        tailwind.decl("inherits", "false"),
+    ]
+    if initial is .Some(i) { if !i.is_empty() { nodes.push(tailwind.decl("initial-value", i)) } }
+    tailwind.at_rule("@property", ident, nodes)
+}
+
+/// Nodes for the stylesheet's top level.
+pub fn tailwind.at_root(move nodes: Vec<tailwind.Node>) -> tailwind.Node { tailwind.Node.AtRoot { nodes } }
+
+/// A style rule.
+pub fn tailwind.style_rule(selector: str, move nodes: Vec<tailwind.Node>) -> tailwind.Node {
+    tailwind.Node.Rule { selector: selector.clone(), nodes }
+}
+
+/// The nodes as CSS, the way Tailwind prints them: two spaces for each level.
+pub fn tailwind.to_css(nodes: Vec<tailwind.Node>) -> str {
+    let out = ""
+    for n in nodes { stringify(mut out, n, 0) }
+    out
+}
+
+priv fn stringify(mut out: str, node: tailwind.Node, depth: u64) {
+    let indent = ""
+    for _ in 0..depth { indent.push("  ") }
+    match node {
+        .Decl { property, value, important } => {
+            out.push("${indent}${property}: ${value}")
+            if important { out.push(" !important") }
+            out.push(";\n")
+        },
+        .Rule { selector, nodes } => {
+            out.push("${indent}${selector} {\n")
+            for c in nodes { stringify(mut out, c, depth + 1) }
+            out.push("${indent}}\n")
+        },
+        .AtRule { name, params, nodes } => {
+            if nodes.is_empty() {
+                out.push("${indent}${name} ${params};\n")
+                return
+            }
+            if params.is_empty() { out.push("${indent}${name} {\n") } else { out.push("${indent}${name} ${params} {\n") }
+            for c in nodes { stringify(mut out, c, depth + 1) }
+            out.push("${indent}}\n")
+        },
+        .Comment { value } => out.push("${indent}/*${value}*/\n"),
+        // `optimize` has taken these apart by now
+        .AtRoot { .. } => {},
+        .Context { .. } => {},
+    }
+}
+
+/// `value` escaped as a CSS identifier: `CSS.escape`.
+pub fn tailwind.escape(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = value.len()
+    if n == 1 && value.byte(0) == '-' { return "\\-" }
+    let first = if n > 0 { value.byte(0) } else { 0u8 }
+    for i in 0..n {
+        let c = value.byte(i)
+        if c == 0u8 { out.push_str("\u{FFFD}"); continue }
+        let digit = c >= '0' && c <= '9'
+        if (c >= 1u8 && c <= 31u8) || c == 127u8 || (i == 0 && digit) || (i == 1 && digit && first == '-') {
+            out.push_str("\\${hex(c)} ")
+            continue
+        }
+        if c >= 128u8 || c == '-' || c == '_' || digit || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+            out.push_byte(c)
+            continue
+        }
+        out.push_byte('\\')
+        out.push_byte(c)
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex(c: u8) -> str {
+    let digits = "0123456789abcdef"
+    let hi = (c >> 4u8).to_u64()
+    let lo = (c & 15u8).to_u64()
+    if hi == 0 { digits[lo..lo + 1].clone() } else { "${digits[hi..hi + 1]}${digits[lo..lo + 1]}" }
+}

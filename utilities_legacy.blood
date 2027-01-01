@@ -1,0 +1,98 @@
+/// Tailwind's legacy utilities (`compat/legacy-utilities.ts`), which Tailwind 4 still has for
+/// Tailwind 3's classes: `flex-grow`, `start-4`, `bg-gradient-to-r`, ….
+namespace tailwind
+
+/// The functions the legacy utilities compile by.
+pub enum tailwind.LegacyFn {
+    /// `max-w-screen-md`
+    MaxWScreen,
+    /// `flex-shrink` or `flex-grow`, setting `property`
+    Flex { property: str },
+    /// `start-4`, `-end-1/2`
+    Inset { property: str, negative: bool },
+}
+
+priv fn legacy(move f: tailwind.LegacyFn) -> tailwind.Compile { tailwind.Compile.Custom { f: tailwind.UtilityFn.Legacy { f } } }
+
+/// The legacy utilities, after the others, as Tailwind's compatibility layer adds them.
+pub fn tailwind.register_legacy_utilities(mut ds: tailwind.DesignSystem) {
+    let directions: Vec<(str, str)> = [("t", "top"), ("tr", "top right"), ("r", "right"), ("br", "bottom right"), ("b", "bottom"), ("bl", "bottom left"), ("l", "left"), ("tl", "top left")]
+    for (value, direction) in directions {
+        ds.static_utility("bg-gradient-to-${value}", [("--tw-gradient-position", "to ${direction} in oklab"), ("background-image", "linear-gradient(var(--tw-gradient-stops))")])
+    }
+    ds.static_utility("bg-left-top", [("background-position", "left top")])
+    ds.static_utility("bg-right-top", [("background-position", "right top")])
+    ds.static_utility("bg-left-bottom", [("background-position", "left bottom")])
+    ds.static_utility("bg-right-bottom", [("background-position", "right bottom")])
+    ds.static_utility("object-left-top", [("object-position", "left top")])
+    ds.static_utility("object-right-top", [("object-position", "right top")])
+    ds.static_utility("object-left-bottom", [("object-position", "left bottom")])
+    ds.static_utility("object-right-bottom", [("object-position", "right bottom")])
+    ds.utility("max-w-screen", .Functional, legacy(.MaxWScreen))
+    ds.static_utility("overflow-ellipsis", [("text-overflow", "ellipsis")])
+    ds.static_utility("decoration-slice", [("-webkit-box-decoration-break", "slice"), ("box-decoration-break", "slice")])
+    ds.static_utility("decoration-clone", [("-webkit-box-decoration-break", "clone"), ("box-decoration-break", "clone")])
+    ds.utility("flex-shrink", .Functional, legacy(.Flex { property: "flex-shrink" }))
+    ds.utility("flex-grow", .Functional, legacy(.Flex { property: "flex-grow" }))
+    ds.static_utility("order-none", [("order", "0")])
+    ds.static_utility("break-words", [("overflow-wrap", "break-word")])
+    let sides: Vec<(str, str)> = [("start", "inset-inline-start"), ("end", "inset-inline-end")]
+    for (name, property) in sides {
+        ds.static_utility("${name}-auto", [(property.clone(), "auto")])
+        ds.static_utility("${name}-full", [(property.clone(), "100%")])
+        ds.static_utility("-${name}-full", [(property.clone(), "-100%")])
+        ds.static_utility("${name}-px", [(property.clone(), "1px")])
+        ds.static_utility("-${name}-px", [(property.clone(), "-1px")])
+        ds.utility("-${name}", .Functional, legacy(.Inset { property: property.clone(), negative: true }))
+        ds.utility(name, .Functional, legacy(.Inset { property: property.clone(), negative: false }))
+    }
+}
+
+/// Legacy function `f` compiling candidate `c`.
+pub fn tailwind.legacy_compile(f: tailwind.LegacyFn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value, modifier, .. } = c.base else { return .Skip }
+    match f {
+        .MaxWScreen => {
+            let .Some(.Named { value: n, .. }) = value else { return .Skip }
+            let .Some(v) = theme.resolve(.Some(n.clone()), ["--breakpoint"]) else { return .Skip }
+            .Nodes { nodes: [tailwind.decl("max-width", v)] }
+        },
+        .Flex { property } => {
+            if modifier.is_some() { return .Skip }
+            match value {
+                .None => .Nodes { nodes: [tailwind.decl(property, "1")] },
+                .Some(.Arbitrary { value: a, .. }) => .Nodes { nodes: [tailwind.decl(property, a)] },
+                .Some(.Named { value: n, .. }) => if tailwind.is_positive_integer(n) { .Nodes { nodes: [tailwind.decl(property, n)] } } else { .Skip },
+            }
+        },
+        .Inset { property, negative } => {
+            let .Some(v) = value else { return .Skip }
+            let .Named { value: n, fraction } = v else {
+                if modifier.is_some() { return .Skip }
+                let .Arbitrary { value: a, .. } = v else { return .Skip }
+                return .Nodes { nodes: [tailwind.decl(property, if negative { "calc(${a} * -1)" } else { a.clone() })] }
+            }
+            let key = match fraction { .Some(fr) => fr.clone(), .None => n.clone() }
+            let resolved = theme.resolve(.Some(key), ["--inset", "--spacing"])
+            if resolved.is_none() {
+                if fraction is .Some(fr) {
+                    let lr = tailwind.segment(fr, '/')
+                    if lr.len() != 2 || !tailwind.is_positive_integer(lr[0]) || !tailwind.is_positive_integer(lr[1]) { return .Skip }
+                    resolved = .Some("calc(${fr} * 100%)")
+                }
+            }
+            if resolved.is_none() && negative {
+                if theme.resolve(.None, ["--spacing"]) is .Some(m) {
+                    if tailwind.is_valid_spacing_multiplier(n) { return .Nodes { nodes: [tailwind.decl(property, "calc(${m} * -${n})")] } }
+                }
+            }
+            if resolved.is_none() {
+                if theme.resolve(.None, ["--spacing"]) is .Some(m) {
+                    if tailwind.is_valid_spacing_multiplier(n) { resolved = .Some("calc(${m} * ${n})") }
+                }
+            }
+            let .Some(r) = resolved else { return .Skip }
+            .Nodes { nodes: [tailwind.decl(property, if negative { "calc(${r} * -1)" } else { r })] }
+        },
+    }
+}

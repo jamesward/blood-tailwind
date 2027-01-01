@@ -1,0 +1,130 @@
+namespace tailwind
+
+// `selector-parser.test.ts`'s cases. The ASTs are written compactly: `.a` a selector, `v(…)` a
+// value, `c(…)` a combinator, `compound[…]`, `complex[…]`, `list[…]` and `:is[…]` a function.
+
+priv fn sp_dump(nodes: Vec<tailwind.SelectorNode>) -> str {
+    let parts: Vec<str> = []
+    for n in nodes {
+        parts.push(match n {
+            .Selector { value } => value.clone(),
+            .Value { value } => "v(${value})",
+            .Combinator { value } => "c(${value})",
+            .Compound { nodes: c } => "compound[${sp_dump(c)}]",
+            .Complex { nodes: c } => "complex[${sp_dump(c)}]",
+            .List { nodes: c } => "list[${sp_dump(c)}]",
+            .Function { value, nodes: c } => "${value}[${sp_dump(c)}]",
+        })
+    }
+    std.text.join(parts, ", ")
+}
+
+priv fn sp_parsed(input: str) -> str { sp_dump(tailwind.parse_selector(input)) }
+
+priv fn sp_css(input: str) -> str { tailwind.selector_to_css(tailwind.parse_selector(input), false) }
+
+priv fn sp_min(input: str) -> str { tailwind.selector_to_css(tailwind.parse_selector(input), true) }
+
+test "selector parser: simple, compound and pseudo-element selectors" {
+    assert sp_parsed(".foo") == ".foo"
+    assert sp_parsed(".foo.bar:hover#id") == "compound[.foo, .bar, :hover, #id]"
+    assert sp_parsed(".foo::before") == "compound[.foo, ::before]"
+}
+
+test "selector parser: selector lists" {
+    assert sp_parsed(".foo,.bar") == "list[.foo, .bar]"
+    assert sp_parsed(".foo, .bar") == "list[.foo, .bar]"
+    assert sp_parsed(".foo , .bar") == "list[.foo, .bar]"
+    assert sp_parsed(".foo ,.bar") == "list[.foo, .bar]"
+    assert sp_parsed("[foo],[bar]") == "list[[foo], [bar]]"
+    assert sp_parsed(":is(.a),:is(.b)") == "list[:is[.a], :is[.b]]"
+    assert sp_parsed(".foo,.bar,.baz") == "list[.foo, .bar, .baz]"
+}
+
+test "selector parser: invalid selector lists stay invalid" {
+    assert sp_parsed(".foo,") == "list[.foo, compound[]]"
+    assert sp_parsed(",.foo") == "list[compound[], .foo]"
+    assert sp_parsed(",.foo,") == "list[compound[], .foo, compound[]]"
+    assert sp_parsed(".foo,,.bar") == "list[.foo, compound[], .bar]"
+}
+
+test "selector parser: complex selectors in lists" {
+    assert sp_parsed(".a+.b, .c .d[attr], .e") == "list[complex[.a, c(+), .b], complex[.c, c( ), compound[.d, [attr]]], .e]"
+    assert sp_parsed("#a.b > .c, .d") == "list[complex[compound[#a, .b], c(>), .c], .d]"
+    assert sp_parsed(".foo[attr], .bar#id, .baz + .qux") == "list[compound[.foo, [attr]], compound[.bar, #id], complex[.baz, c(+), .qux]]"
+}
+
+test "selector parser: attribute selectors, functions and escapes" {
+    assert sp_parsed(".foo[bar=\"baz\"]") == "compound[.foo, [bar=\"baz\"]]"
+    assert sp_parsed(".foo:hover:not(.bar:focus)") == "compound[.foo, :hover, :not[compound[.bar, :focus]]]"
+    assert sp_parsed(":is(.foo, .bar)") == ":is[list[.foo, .bar]]"
+    assert sp_parsed(":-moz-any(&, .foo)") == ":-moz-any[list[&, .foo]]"
+    assert sp_parsed(":-webkit-any(&, .foo)") == ":-webkit-any[list[&, .foo]]"
+    assert sp_parsed("foo\\.bar") == "foo\\.bar"
+}
+
+test "selector parser: combinators" {
+    assert sp_parsed(".foo + p") == "complex[.foo, c(+), p]"
+    assert sp_parsed(".foo + .bar") == "complex[.foo, c(+), .bar]"
+    assert sp_parsed(".foo  \n\t .bar") == "complex[.foo, c( ), .bar]"
+}
+
+test "selector parser: :nth-child()" {
+    assert sp_parsed(":nth-child(n+1)") == ":nth-child[v(n+1)]"
+    assert sp_parsed(":nth-child(2 of &)") == ":nth-child[v(2 of ), &]"
+    assert sp_parsed(":nth-child(2n + 1 of .foo, .bar)") == ":nth-child[v(2n + 1 of ), list[.foo, .bar]]"
+    assert sp_parsed("&:has(.child:nth-child(2))") == "compound[&, :has[compound[.child, :nth-child[v(2)]]]]"
+    assert sp_parsed("&:has(:nth-child(2))") == "compound[&, :has[:nth-child[v(2)]]]"
+}
+
+test "selector parser: nesting, universal, attribute and type selectors in compounds" {
+    assert sp_parsed("&[data-foo]") == "compound[&, [data-foo]]"
+    assert sp_parsed("[data-foo]&") == "compound[[data-foo], &]"
+    assert sp_parsed("*[data-foo]") == "compound[*, [data-foo]]"
+    assert sp_parsed("[data-foo]*") == "compound[[data-foo], *]"
+    assert sp_parsed("[data-foo][data-bar]") == "compound[[data-foo], [data-bar]]"
+    assert sp_parsed("div[data-foo]") == "compound[div, [data-foo]]"
+    assert sp_parsed("[data-foo]div") == "compound[[data-foo], div]"
+}
+
+test "selector to css: prints selectors" {
+    assert sp_css(".foo") == ".foo"
+    assert sp_css(".foo.bar:hover#id") == ".foo.bar:hover#id"
+    assert sp_css(".foo, .bar") == ".foo, .bar"
+    assert sp_css(".foo,.bar") == ".foo, .bar"
+    assert sp_css(".foo , .bar") == ".foo, .bar"
+    assert sp_css(".foo ,.bar") == ".foo, .bar"
+    assert sp_css(".foo[bar=\"baz\"]") == ".foo[bar=\"baz\"]"
+    assert sp_css(".foo:hover:not(.bar:focus)") == ".foo:hover:not(.bar:focus)"
+    assert sp_css("foo\\.bar") == "foo\\.bar"
+    assert sp_css(".a+.b, .c .d[attr], .e") == ".a + .b, .c .d[attr], .e"
+}
+
+test "selector to css: :nth-child() keeps its An+B as it was" {
+    assert sp_css(":nth-child(n+1)") == ":nth-child(n+1)"
+    assert sp_css(":nth-child(+2)") == ":nth-child(+2)"
+    assert sp_css(":nth-child(2n + 1 of .foo,.bar)") == ":nth-child(2n + 1 of .foo, .bar)"
+}
+
+test "selector to css: minified" {
+    assert sp_min(".foo, .bar") == ".foo,.bar"
+    assert sp_min(".foo , .bar") == ".foo,.bar"
+    assert sp_min(".foo ,.bar") == ".foo,.bar"
+    // the space is a descendant combinator
+    assert sp_min(".a+.b, .c .d[attr], .e") == ".a+.b,.c .d[attr],.e"
+}
+
+test "selector parser: is_* helpers" {
+    let s = tailwind.parse_selector("*.a#b:c::d[e]&div:before")
+    assert s.len() == 1
+    let .Compound { nodes } = s[0] else { fail NotFound {} }
+    assert tailwind.is_universal_selector(nodes[0])
+    assert tailwind.is_class_selector(nodes[1])
+    assert tailwind.is_id_selector(nodes[2])
+    assert tailwind.is_pseudo_selector(nodes[3]) && !tailwind.is_pseudo_element(nodes[3])
+    assert tailwind.is_pseudo_element(nodes[4])
+    assert tailwind.is_attribute_selector(nodes[5])
+    assert tailwind.is_nesting_selector(nodes[6])
+    assert tailwind.is_type_selector(nodes[7]) && !tailwind.is_type_selector(nodes[6])
+    assert tailwind.is_pseudo_element(nodes[8])
+}

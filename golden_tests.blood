@@ -1,0 +1,136 @@
+namespace tailwind
+
+/// The golden tests: Tailwind's own output (`tools/golden.cjs` writes `fixtures/`) against this
+/// port's, byte for byte. `TW_ONLY=shadow,ring` checks only the classes whose utility (or the
+/// class itself) starts with one of those, `TW_BUILD=@apply,@theme` only the builds whose names
+/// have one of those; `TW_SHOW=N` shows N differences (10 by default).
+priv struct Golden {
+    name: str
+    classes: str
+    /// The stylesheet a build reads, when it isn't the default.
+    input: Option<str>
+    css: Option<str>
+}
+
+/// The entries of a fixture: `@@ name` then its CSS, `@! name` for none; `@< classes` after the
+/// name for a build, after `@= stylesheet` (a JSON string) when it reads its own.
+priv fn entries(text: str) -> Vec<Golden> {
+    let out: Vec<Golden> = []
+    let lines = text.split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i]
+        i += 1
+        if line.starts_with("@! ") {
+            out.push(Golden { name: line[3..line.len()].clone(), classes: "", input: .None, css: .None })
+            continue
+        }
+        if !line.starts_with("@@ ") { continue }
+        let name = line[3..line.len()].clone()
+        let input: Option<str> = .None
+        if i < lines.len() && lines[i].starts_with("@= ") {
+            input = .Some(std.json.decode<str>(lines[i][3..lines[i].len()]) ?? "")
+            i += 1
+        }
+        let classes = ""
+        if i < lines.len() && lines[i].starts_with("@< ") {
+            classes = lines[i][3..lines[i].len()].clone()
+            i += 1
+        }
+        let css = ""
+        while i < lines.len() && !lines[i].starts_with("@@ ") && !lines[i].starts_with("@! ") {
+            css.push(lines[i])
+            css.push("\n")
+            i += 1
+        }
+        // the last entry's CSS ends where the file does, with its own newline
+        if i == lines.len() && css.ends_with("\n\n") { css = css[0..css.len() - 1].clone() }
+        out.push(Golden { name, classes, input, css: .Some(css) })
+    }
+    out
+}
+
+/// The utility of class `c`: what's left of its variants, `!` and `-`.
+priv fn base_of(c: str) -> str {
+    let parts = tailwind.segment(c, ':')
+    let b = parts[parts.len() - 1].clone()
+    if b.starts_with("!") { b = b[1..b.len()].clone() }
+    if b.starts_with("-") { b = b[1..b.len()].clone() }
+    b
+}
+
+priv fn selected(c: str, only: Vec<str>) -> bool {
+    if only.is_empty() { return true }
+    let b = base_of(c)
+    for p in only {
+        if c.starts_with(p) { return true }
+        if b == p || b.starts_with("${p}-") || b.starts_with("${p}/") || b.starts_with("${p}!") { return true }
+    }
+    false
+}
+
+priv fn report(name: str, mismatches: Vec<(str, str, str)>, checked: u64, show: u64) {
+    let _ = dbg("${name}: ${checked - mismatches.len()} of ${checked} match")
+    for i in 0..std.num.min(show, mismatches.len()) {
+        let (c, want, got) = mismatches[i]
+        let _ = dbg("${c}\n--- Tailwind:\n${want}--- port:\n${got}")
+    }
+}
+
+priv fn settings() -> (Vec<str>, u64) needs { std.sys.Env } {
+    let only_text = std.sys.Env.var("TW_ONLY") ?? ""
+    let only: Vec<str> = [p.trim() for p in only_text.split(",") if !p.trim().is_empty()]
+    let show = std.num.parse_u64(std.sys.Env.var("TW_SHOW") ?? "10") ?? 10
+    (only, show)
+}
+
+test "golden: each class's CSS is Tailwind's" {
+    provide { std.sys.Host } {
+        let (only, show) = settings()
+        let gz = std.sys.Fs.read("fixtures/classes.txt.gz")?
+        let text = std.text.from_utf8(std.compress.gzip.decompress(gz, 256000000)?)?
+        let c = tailwind.DEFAULT
+        let mismatches: Vec<(str, str, str)> = []
+        let checked: u64 = 0
+        for g in entries(text) {
+            if !selected(g.name, only) { continue }
+            checked += 1
+            let want = g.css.clone() ?? "(none)\n"
+            let got = c.class_css(g.name) ?? "(none)\n"
+            if want != got { mismatches.push((g.name.clone(), want, got)) }
+        }
+        report("classes", mismatches, checked, show)
+        assert mismatches.is_empty()
+    }
+}
+
+test "golden: stylesheets of several classes are Tailwind's" {
+    provide { std.sys.Host } {
+        let (_, show) = settings()
+        let wanted_text = std.sys.Env.var("TW_BUILD") ?? ""
+        let wanted: Vec<str> = [p.trim() for p in wanted_text.split(",") if !p.trim().is_empty()]
+        let text = std.sys.Fs.read_text("fixtures/builds.txt")?
+        let c = tailwind.DEFAULT
+        let mismatches: Vec<(str, str, str)> = []
+        let checked: u64 = 0
+        for g in entries(text) {
+            if !wanted.is_empty() && !(for w in wanted { if g.name.contains(w) { break true } } else { false }) { continue }
+            checked += 1
+            let want = g.css.clone() ?? ""
+            let got = match g.input {
+                .None => c.build(tailwind.split_classes(g.classes)),
+                .Some(css) => {
+                    match try tailwind.Compiler.new(css) {
+                        .Ok(own) => own.build(tailwind.split_classes(g.classes)),
+                        .Err(tailwind.BadCss { reason }) => "(error: ${reason})\n",
+                    }
+                },
+            }
+            // the fixture is lines: CSS that doesn't end with a newline reads with one
+            if !got.ends_with("\n") { got.push("\n") }
+            if want != got { mismatches.push((g.name.clone(), want, got)) }
+        }
+        report("builds", mismatches, checked, show)
+        assert mismatches.is_empty()
+    }
+}

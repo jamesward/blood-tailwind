@@ -1,0 +1,764 @@
+/// Tailwind's utilities, part 2: `utilities.ts` (v4.3.5) lines 1286–2405.
+namespace tailwind
+
+/// The functions this part's utilities compile by. An axis is `""` for both (or all) of them.
+pub enum tailwind.U2Fn {
+    /// `border-spacing-*`'s handle, on `axis`.
+    BorderSpacing { axis: str },
+    /// `translate-*`'s handle, on `axis`.
+    Translate { axis: str },
+    /// `scale-*`: Tailwind's `handleScale`.
+    Scale { negative: bool },
+    /// `scale-x-*`'s handle.
+    ScaleAxis { axis: str },
+    /// `rotate-*`: Tailwind's `handleRotate`.
+    Rotate { negative: bool },
+    /// `rotate-x-*`'s handle.
+    RotateAxis { axis: str },
+    /// `skew-*`'s handle, on `axis`.
+    Skew { axis: str },
+    /// `transform`, `transform-[…]`.
+    Transform,
+    /// A bare whole number as a percentage: `zoom-50`.
+    Percent,
+    /// A bare whole number as degrees: `skew-3`.
+    Degrees,
+    /// A bare whole number as it is: `columns-3`.
+    Integer,
+    /// A bare whole number above 0 as that many equal tracks: `grid-cols-3`.
+    Repeat,
+    /// `space-x-*`'s handle.
+    Space { axis: str },
+    /// `divide-*`'s handle.
+    Divide,
+    /// `scrollbar-thumb-*`'s and `scrollbar-track-*`'s handle, of `part`.
+    Scrollbar { part: str },
+}
+
+priv fn u2_h(move f: tailwind.U2Fn) -> tailwind.Handle { tailwind.Handle.Custom { f: tailwind.UtilityFn.U2 { f } } }
+
+priv fn u2_b(move f: tailwind.U2Fn) -> tailwind.Bare { tailwind.Bare.Custom { f: tailwind.UtilityFn.U2 { f } } }
+
+priv fn u2_c(move f: tailwind.U2Fn) -> tailwind.Compile { tailwind.Compile.Custom { f: tailwind.UtilityFn.U2 { f } } }
+
+/// `name: property: value` for each `(name, value)`: a functional utility's `staticValues`.
+priv fn u2_statics(property: str, values: Vec<(str, str)>) -> Vec<(str, Vec<tailwind.Node>)> {
+    let out: Vec<(str, Vec<tailwind.Node>)> = []
+    for (k, v) in values { out.push((k.clone(), [tailwind.decl(property, v)])) }
+    out
+}
+
+/// `property: value` for each of `properties`.
+priv fn u2_decls(properties: Vec<str>, value: str) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for p in properties { out.push(tailwind.decl(p, value)) }
+    out
+}
+
+priv fn u2_border_spacing_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-border-spacing-x", .Some("0"), .Some("<length>")),
+        tailwind.property("--tw-border-spacing-y", .Some("0"), .Some("<length>")),
+    ])
+}
+
+priv fn u2_translate_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-translate-x", .Some("0"), .None),
+        tailwind.property("--tw-translate-y", .Some("0"), .None),
+        tailwind.property("--tw-translate-z", .Some("0"), .None),
+    ])
+}
+
+priv fn u2_scale_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-scale-x", .Some("1"), .None),
+        tailwind.property("--tw-scale-y", .Some("1"), .None),
+        tailwind.property("--tw-scale-z", .Some("1"), .None),
+    ])
+}
+
+priv fn u2_transform_value() -> str { "var(--tw-rotate-x, ) var(--tw-rotate-y, ) var(--tw-rotate-z, ) var(--tw-skew-x, ) var(--tw-skew-y, )" }
+
+priv fn u2_transform_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-rotate-x", .None, .None),
+        tailwind.property("--tw-rotate-y", .None, .None),
+        tailwind.property("--tw-rotate-z", .None, .None),
+        tailwind.property("--tw-skew-x", .None, .None),
+        tailwind.property("--tw-skew-y", .None, .None),
+    ])
+}
+
+priv fn u2_touch_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-pan-x", .None, .None),
+        tailwind.property("--tw-pan-y", .None, .None),
+        tailwind.property("--tw-pinch-zoom", .None, .None),
+    ])
+}
+
+priv fn u2_snap_properties() -> tailwind.Node {
+    tailwind.at_root([tailwind.property("--tw-scroll-snap-strictness", .Some("proximity"), .Some("*"))])
+}
+
+priv fn u2_scrollbar_color_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-scrollbar-thumb", .Some("#0000"), .Some("<color>")),
+        tailwind.property("--tw-scrollbar-track", .Some("#0000"), .Some("<color>")),
+    ])
+}
+
+priv fn u2_space_reverse_properties(axis: str) -> tailwind.Node {
+    tailwind.at_root([tailwind.property("--tw-space-${axis}-reverse", .Some("0"), .None)])
+}
+
+/// Whether spacing `value` is zero, so `space-x-0` sets margins of `0`.
+priv fn u2_is_zero(value: str) -> bool {
+    if value == "--spacing(0)" { return true }
+    if value == "--spacing(-0)" { return true }
+    if tailwind.dimension(value) is .Some((n, unit)) {
+        if n == 0.0 && (unit.is_empty() || tailwind.is_length(value)) { return true }
+    }
+    false
+}
+
+/// `--tw-translate-x: -100%` and the like, for `-translate-full` and `translate-x-full`.
+priv fn u2_translate_full(axes: Vec<str>, value: str) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = [u2_translate_properties()]
+    for a in axes { out.push(tailwind.decl("--tw-translate-${a}", value)) }
+    out.push(tailwind.decl("translate", "var(--tw-translate-x) var(--tw-translate-y)"))
+    out
+}
+
+/// A static utility of `--tw-…` touch-action declaration `property: value`.
+priv fn u2_touch(property: str, value: str) -> Vec<tailwind.Node> {
+    [
+        u2_touch_properties(),
+        tailwind.decl(property, value),
+        tailwind.decl("touch-action", "var(--tw-pan-x, ) var(--tw-pan-y, ) var(--tw-pinch-zoom, )"),
+    ]
+}
+
+/// This part's utilities, in Tailwind's order.
+pub fn tailwind.register_utilities_2(mut ds: tailwind.DesignSystem) {
+    // border-spacing
+    let spacing_keys: Vec<str> = ["--border-spacing", "--spacing"]
+    ds.spacing_utility("border-spacing", spacing_keys, u2_h(.BorderSpacing { axis: "" }), tailwind.SpacingOptions {})
+    ds.spacing_utility("border-spacing-x", spacing_keys, u2_h(.BorderSpacing { axis: "x" }), tailwind.SpacingOptions {})
+    ds.spacing_utility("border-spacing-y", spacing_keys, u2_h(.BorderSpacing { axis: "y" }), tailwind.SpacingOptions {})
+
+    // transform-origin
+    let origins: Vec<(str, str)> = [
+        ("center", "center"),
+        ("top", "top"),
+        ("top-right", "100% 0"),
+        ("right", "100%"),
+        ("bottom-right", "100% 100%"),
+        ("bottom", "bottom"),
+        ("bottom-left", "0 100%"),
+        ("left", "0"),
+        ("top-left", "0 0"),
+    ]
+    ds.functional_utility("origin", tailwind.Functional {
+        theme_keys: ["--transform-origin"],
+        handle: tailwind.props("transform-origin"),
+        static_values: u2_statics("transform-origin", origins),
+    })
+    ds.functional_utility("perspective-origin", tailwind.Functional {
+        theme_keys: ["--perspective-origin"],
+        handle: tailwind.props("perspective-origin"),
+        static_values: u2_statics("perspective-origin", origins),
+    })
+
+    // perspective
+    ds.functional_utility("perspective", tailwind.Functional {
+        theme_keys: ["--perspective"],
+        handle: tailwind.props("perspective"),
+        static_values: u2_statics("perspective", [("none", "none")]),
+    })
+
+    // translate
+    let translate_keys: Vec<str> = ["--translate", "--spacing"]
+    ds.static_utility("translate-none", [("translate", "none")])
+    ds.static_nodes("-translate-full", u2_translate_full(["x", "y"], "-100%"))
+    ds.static_nodes("translate-full", u2_translate_full(["x", "y"], "100%"))
+    ds.spacing_utility("translate", translate_keys, u2_h(.Translate { axis: "" }), tailwind.SpacingOptions { negative: true, fractions: true })
+    let xy: Vec<str> = ["x", "y"]
+    for a in xy {
+        let axis = a.clone()
+        ds.static_nodes("-translate-${axis}-full", u2_translate_full([axis.clone()], "-100%"))
+        ds.static_nodes("translate-${axis}-full", u2_translate_full([axis.clone()], "100%"))
+        ds.spacing_utility("translate-${axis}", translate_keys, u2_h(.Translate { axis: axis.clone() }), tailwind.SpacingOptions { negative: true, fractions: true })
+    }
+    ds.spacing_utility("translate-z", translate_keys, u2_h(.Translate { axis: "z" }), tailwind.SpacingOptions { negative: true })
+    ds.static_nodes("translate-3d", [
+        u2_translate_properties(),
+        tailwind.decl("translate", "var(--tw-translate-x) var(--tw-translate-y) var(--tw-translate-z)"),
+    ])
+
+    // scale
+    ds.static_utility("scale-none", [("scale", "none")])
+    ds.utility("-scale", .Functional, u2_c(.Scale { negative: true }))
+    ds.utility("scale", .Functional, u2_c(.Scale { negative: false }))
+    let xyz: Vec<str> = ["x", "y", "z"]
+    for a in xyz {
+        let axis = a.clone()
+        ds.functional_utility("scale-${axis}", tailwind.Functional {
+            supports_negative: true,
+            theme_keys: ["--scale"],
+            bare: u2_b(.Percent),
+            handle: u2_h(.ScaleAxis { axis: axis.clone() }),
+        })
+    }
+    ds.static_nodes("scale-3d", [
+        u2_scale_properties(),
+        tailwind.decl("scale", "var(--tw-scale-x) var(--tw-scale-y) var(--tw-scale-z)"),
+    ])
+
+    // rotate: `rotate-45` is `rotate: 45deg`, `rotate-[x_45deg]` `rotate: x 45deg`
+    ds.static_utility("rotate-none", [("rotate", "none")])
+    ds.utility("-rotate", .Functional, u2_c(.Rotate { negative: true }))
+    ds.utility("rotate", .Functional, u2_c(.Rotate { negative: false }))
+    for a in xyz {
+        let axis = a.clone()
+        ds.functional_utility("rotate-${axis}", tailwind.Functional {
+            supports_negative: true,
+            theme_keys: ["--rotate"],
+            bare: u2_b(.Degrees),
+            handle: u2_h(.RotateAxis { axis: axis.clone() }),
+        })
+    }
+
+    // skew
+    let skews: Vec<(str, str)> = [("skew", ""), ("skew-x", "x"), ("skew-y", "y")]
+    for (r, a) in skews {
+        ds.functional_utility(r, tailwind.Functional {
+            supports_negative: true,
+            theme_keys: ["--skew"],
+            bare: u2_b(.Degrees),
+            handle: u2_h(.Skew { axis: a.clone() }),
+        })
+    }
+
+    // transform
+    ds.utility("transform", .Functional, u2_c(.Transform))
+    ds.static_utility("transform-cpu", [("transform", u2_transform_value())])
+    ds.static_utility("transform-gpu", [("transform", "translateZ(0) ${u2_transform_value()}")])
+    ds.static_utility("transform-none", [("transform", "none")])
+
+    // zoom
+    ds.functional_utility("zoom", tailwind.Functional { bare: u2_b(.Percent), handle: tailwind.props("zoom") })
+
+    // transform-style
+    ds.static_utility("transform-flat", [("transform-style", "flat")])
+    ds.static_utility("transform-3d", [("transform-style", "preserve-3d")])
+
+    // transform-box
+    ds.static_utility("transform-content", [("transform-box", "content-box")])
+    ds.static_utility("transform-border", [("transform-box", "border-box")])
+    ds.static_utility("transform-fill", [("transform-box", "fill-box")])
+    ds.static_utility("transform-stroke", [("transform-box", "stroke-box")])
+    ds.static_utility("transform-view", [("transform-box", "view-box")])
+
+    // backface-visibility
+    ds.static_utility("backface-visible", [("backface-visibility", "visible")])
+    ds.static_utility("backface-hidden", [("backface-visibility", "hidden")])
+
+    // cursor
+    let cursors: Vec<str> = [
+        "auto", "default", "pointer", "wait", "text", "move", "help", "not-allowed", "none", "context-menu",
+        "progress", "cell", "crosshair", "vertical-text", "alias", "copy", "no-drop", "grab", "grabbing",
+        "all-scroll", "col-resize", "row-resize", "n-resize", "e-resize", "s-resize", "w-resize", "ne-resize",
+        "nw-resize", "se-resize", "sw-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "zoom-in",
+        "zoom-out",
+    ]
+    for v in cursors { ds.static_utility("cursor-${v}", [("cursor", v.clone())]) }
+    ds.functional_utility("cursor", tailwind.Functional { theme_keys: ["--cursor"], handle: tailwind.props("cursor") })
+
+    // touch-action
+    let touches: Vec<str> = ["auto", "none", "manipulation"]
+    for v in touches { ds.static_utility("touch-${v}", [("touch-action", v.clone())]) }
+    let pan_x: Vec<str> = ["x", "left", "right"]
+    for v in pan_x { ds.static_nodes("touch-pan-${v}", u2_touch("--tw-pan-x", "pan-${v}")) }
+    let pan_y: Vec<str> = ["y", "up", "down"]
+    for v in pan_y { ds.static_nodes("touch-pan-${v}", u2_touch("--tw-pan-y", "pan-${v}")) }
+    ds.static_nodes("touch-pinch-zoom", u2_touch("--tw-pinch-zoom", "pinch-zoom"))
+
+    // user-select
+    let selects: Vec<str> = ["none", "text", "all", "auto"]
+    for v in selects { ds.static_utility("select-${v}", [("-webkit-user-select", v.clone()), ("user-select", v.clone())]) }
+
+    // resize
+    ds.static_utility("resize-none", [("resize", "none")])
+    ds.static_utility("resize-x", [("resize", "horizontal")])
+    ds.static_utility("resize-y", [("resize", "vertical")])
+    ds.static_utility("resize", [("resize", "both")])
+
+    // scroll-snap-type
+    ds.static_utility("snap-none", [("scroll-snap-type", "none")])
+    let snaps: Vec<str> = ["x", "y", "both"]
+    for v in snaps {
+        ds.static_nodes("snap-${v}", [u2_snap_properties(), tailwind.decl("scroll-snap-type", "${v} var(--tw-scroll-snap-strictness)")])
+    }
+    ds.static_nodes("snap-mandatory", [u2_snap_properties(), tailwind.decl("--tw-scroll-snap-strictness", "mandatory")])
+    ds.static_nodes("snap-proximity", [u2_snap_properties(), tailwind.decl("--tw-scroll-snap-strictness", "proximity")])
+    ds.static_utility("snap-align-none", [("scroll-snap-align", "none")])
+    ds.static_utility("snap-start", [("scroll-snap-align", "start")])
+    ds.static_utility("snap-end", [("scroll-snap-align", "end")])
+    ds.static_utility("snap-center", [("scroll-snap-align", "center")])
+    ds.static_utility("snap-normal", [("scroll-snap-stop", "normal")])
+    ds.static_utility("snap-always", [("scroll-snap-stop", "always")])
+
+    // scroll-margin
+    let margins: Vec<(str, str)> = [
+        ("scroll-m", "scroll-margin"),
+        ("scroll-mx", "scroll-margin-inline"),
+        ("scroll-my", "scroll-margin-block"),
+        ("scroll-ms", "scroll-margin-inline-start"),
+        ("scroll-me", "scroll-margin-inline-end"),
+        ("scroll-mbs", "scroll-margin-block-start"),
+        ("scroll-mbe", "scroll-margin-block-end"),
+        ("scroll-mt", "scroll-margin-top"),
+        ("scroll-mr", "scroll-margin-right"),
+        ("scroll-mb", "scroll-margin-bottom"),
+        ("scroll-ml", "scroll-margin-left"),
+    ]
+    let margin_keys: Vec<str> = ["--scroll-margin", "--spacing"]
+    for (r, p) in margins { ds.spacing_utility(r, margin_keys, tailwind.props(p), tailwind.SpacingOptions { negative: true }) }
+
+    // scroll-padding
+    let paddings: Vec<(str, str)> = [
+        ("scroll-p", "scroll-padding"),
+        ("scroll-px", "scroll-padding-inline"),
+        ("scroll-py", "scroll-padding-block"),
+        ("scroll-ps", "scroll-padding-inline-start"),
+        ("scroll-pe", "scroll-padding-inline-end"),
+        ("scroll-pbs", "scroll-padding-block-start"),
+        ("scroll-pbe", "scroll-padding-block-end"),
+        ("scroll-pt", "scroll-padding-top"),
+        ("scroll-pr", "scroll-padding-right"),
+        ("scroll-pb", "scroll-padding-bottom"),
+        ("scroll-pl", "scroll-padding-left"),
+    ]
+    let padding_keys: Vec<str> = ["--scroll-padding", "--spacing"]
+    for (r, p) in paddings { ds.spacing_utility(r, padding_keys, tailwind.props(p), tailwind.SpacingOptions {}) }
+
+    // list-style
+    ds.static_utility("list-inside", [("list-style-position", "inside")])
+    ds.static_utility("list-outside", [("list-style-position", "outside")])
+    ds.functional_utility("list", tailwind.Functional {
+        theme_keys: ["--list-style-type"],
+        handle: tailwind.props("list-style-type"),
+        static_values: u2_statics("list-style-type", [("none", "none"), ("disc", "disc"), ("decimal", "decimal")]),
+    })
+    ds.functional_utility("list-image", tailwind.Functional {
+        theme_keys: ["--list-style-image"],
+        handle: tailwind.props("list-style-image"),
+        static_values: u2_statics("list-style-image", [("none", "none")]),
+    })
+
+    ds.static_utility("appearance-none", [("appearance", "none")])
+    ds.static_utility("appearance-auto", [("appearance", "auto")])
+
+    ds.static_utility("scheme-normal", [("color-scheme", "normal")])
+    ds.static_utility("scheme-dark", [("color-scheme", "dark")])
+    ds.static_utility("scheme-light", [("color-scheme", "light")])
+    ds.static_utility("scheme-light-dark", [("color-scheme", "light dark")])
+    ds.static_utility("scheme-only-dark", [("color-scheme", "only dark")])
+    ds.static_utility("scheme-only-light", [("color-scheme", "only light")])
+
+    ds.functional_utility("columns", tailwind.Functional {
+        theme_keys: ["--columns", "--container"],
+        bare: u2_b(.Integer),
+        handle: tailwind.props("columns"),
+        static_values: u2_statics("columns", [("auto", "auto")]),
+    })
+
+    let breaks: Vec<str> = ["auto", "avoid", "all", "avoid-page", "page", "left", "right", "column"]
+    for v in breaks { ds.static_utility("break-before-${v}", [("break-before", v.clone())]) }
+    let inside: Vec<str> = ["auto", "avoid", "avoid-page", "avoid-column"]
+    for v in inside { ds.static_utility("break-inside-${v}", [("break-inside", v.clone())]) }
+    for v in breaks { ds.static_utility("break-after-${v}", [("break-after", v.clone())]) }
+
+    ds.static_utility("grid-flow-row", [("grid-auto-flow", "row")])
+    ds.static_utility("grid-flow-col", [("grid-auto-flow", "column")])
+    ds.static_utility("grid-flow-dense", [("grid-auto-flow", "dense")])
+    ds.static_utility("grid-flow-row-dense", [("grid-auto-flow", "row dense")])
+    ds.static_utility("grid-flow-col-dense", [("grid-auto-flow", "column dense")])
+
+    let autos: Vec<(str, str)> = [("auto", "auto"), ("min", "min-content"), ("max", "max-content"), ("fr", "minmax(0, 1fr)")]
+    ds.functional_utility("auto-cols", tailwind.Functional {
+        theme_keys: ["--grid-auto-columns"],
+        bare: .Spacing,
+        handle: tailwind.props("grid-auto-columns"),
+        static_values: u2_statics("grid-auto-columns", autos),
+    })
+    ds.functional_utility("auto-rows", tailwind.Functional {
+        theme_keys: ["--grid-auto-rows"],
+        bare: .Spacing,
+        handle: tailwind.props("grid-auto-rows"),
+        static_values: u2_statics("grid-auto-rows", autos),
+    })
+
+    let grids: Vec<(str, str)> = [("none", "none"), ("subgrid", "subgrid")]
+    ds.functional_utility("grid-cols", tailwind.Functional {
+        theme_keys: ["--grid-template-columns"],
+        bare: u2_b(.Repeat),
+        handle: tailwind.props("grid-template-columns"),
+        static_values: u2_statics("grid-template-columns", grids),
+    })
+    ds.functional_utility("grid-rows", tailwind.Functional {
+        theme_keys: ["--grid-template-rows"],
+        bare: u2_b(.Repeat),
+        handle: tailwind.props("grid-template-rows"),
+        static_values: u2_statics("grid-template-rows", grids),
+    })
+
+    ds.static_utility("flex-row", [("flex-direction", "row")])
+    ds.static_utility("flex-row-reverse", [("flex-direction", "row-reverse")])
+    ds.static_utility("flex-col", [("flex-direction", "column")])
+    ds.static_utility("flex-col-reverse", [("flex-direction", "column-reverse")])
+
+    ds.static_utility("flex-wrap", [("flex-wrap", "wrap")])
+    ds.static_utility("flex-nowrap", [("flex-wrap", "nowrap")])
+    ds.static_utility("flex-wrap-reverse", [("flex-wrap", "wrap-reverse")])
+
+    ds.static_utility("place-content-center", [("place-content", "center")])
+    ds.static_utility("place-content-start", [("place-content", "start")])
+    ds.static_utility("place-content-end", [("place-content", "end")])
+    ds.static_utility("place-content-center-safe", [("place-content", "safe center")])
+    ds.static_utility("place-content-end-safe", [("place-content", "safe end")])
+    ds.static_utility("place-content-between", [("place-content", "space-between")])
+    ds.static_utility("place-content-around", [("place-content", "space-around")])
+    ds.static_utility("place-content-evenly", [("place-content", "space-evenly")])
+    ds.static_utility("place-content-baseline", [("place-content", "baseline")])
+    ds.static_utility("place-content-stretch", [("place-content", "stretch")])
+
+    ds.static_utility("place-items-center", [("place-items", "center")])
+    ds.static_utility("place-items-start", [("place-items", "start")])
+    ds.static_utility("place-items-end", [("place-items", "end")])
+    ds.static_utility("place-items-center-safe", [("place-items", "safe center")])
+    ds.static_utility("place-items-end-safe", [("place-items", "safe end")])
+    ds.static_utility("place-items-baseline", [("place-items", "baseline")])
+    ds.static_utility("place-items-stretch", [("place-items", "stretch")])
+
+    ds.static_utility("content-normal", [("align-content", "normal")])
+    ds.static_utility("content-center", [("align-content", "center")])
+    ds.static_utility("content-start", [("align-content", "flex-start")])
+    ds.static_utility("content-end", [("align-content", "flex-end")])
+    ds.static_utility("content-center-safe", [("align-content", "safe center")])
+    ds.static_utility("content-end-safe", [("align-content", "safe flex-end")])
+    ds.static_utility("content-between", [("align-content", "space-between")])
+    ds.static_utility("content-around", [("align-content", "space-around")])
+    ds.static_utility("content-evenly", [("align-content", "space-evenly")])
+    ds.static_utility("content-baseline", [("align-content", "baseline")])
+    ds.static_utility("content-stretch", [("align-content", "stretch")])
+
+    ds.static_utility("items-center", [("align-items", "center")])
+    ds.static_utility("items-start", [("align-items", "flex-start")])
+    ds.static_utility("items-end", [("align-items", "flex-end")])
+    ds.static_utility("items-center-safe", [("align-items", "safe center")])
+    ds.static_utility("items-end-safe", [("align-items", "safe flex-end")])
+    ds.static_utility("items-baseline", [("align-items", "baseline")])
+    ds.static_utility("items-baseline-last", [("align-items", "last baseline")])
+    ds.static_utility("items-stretch", [("align-items", "stretch")])
+
+    ds.static_utility("justify-normal", [("justify-content", "normal")])
+    ds.static_utility("justify-center", [("justify-content", "center")])
+    ds.static_utility("justify-start", [("justify-content", "flex-start")])
+    ds.static_utility("justify-end", [("justify-content", "flex-end")])
+    ds.static_utility("justify-center-safe", [("justify-content", "safe center")])
+    ds.static_utility("justify-end-safe", [("justify-content", "safe flex-end")])
+    ds.static_utility("justify-between", [("justify-content", "space-between")])
+    ds.static_utility("justify-around", [("justify-content", "space-around")])
+    ds.static_utility("justify-evenly", [("justify-content", "space-evenly")])
+    ds.static_utility("justify-baseline", [("justify-content", "baseline")])
+    ds.static_utility("justify-stretch", [("justify-content", "stretch")])
+
+    ds.static_utility("justify-items-normal", [("justify-items", "normal")])
+    ds.static_utility("justify-items-center", [("justify-items", "center")])
+    ds.static_utility("justify-items-start", [("justify-items", "start")])
+    ds.static_utility("justify-items-end", [("justify-items", "end")])
+    ds.static_utility("justify-items-center-safe", [("justify-items", "safe center")])
+    ds.static_utility("justify-items-end-safe", [("justify-items", "safe end")])
+    ds.static_utility("justify-items-stretch", [("justify-items", "stretch")])
+
+    let gap_keys: Vec<str> = ["--gap", "--spacing"]
+    ds.spacing_utility("gap", gap_keys, tailwind.props("gap"), tailwind.SpacingOptions {})
+    ds.spacing_utility("gap-x", gap_keys, tailwind.props("column-gap"), tailwind.SpacingOptions {})
+    ds.spacing_utility("gap-y", gap_keys, tailwind.props("row-gap"), tailwind.SpacingOptions {})
+
+    let space_keys: Vec<str> = ["--space", "--spacing"]
+    ds.spacing_utility("space-x", space_keys, u2_h(.Space { axis: "x" }), tailwind.SpacingOptions { negative: true })
+    ds.spacing_utility("space-y", space_keys, u2_h(.Space { axis: "y" }), tailwind.SpacingOptions { negative: true })
+    ds.static_nodes("space-x-reverse", [
+        u2_space_reverse_properties("x"),
+        tailwind.style_rule(":where(& > :not(:last-child))", [tailwind.decl("--tw-sort", "row-gap"), tailwind.decl("--tw-space-x-reverse", "1")]),
+    ])
+    ds.static_nodes("space-y-reverse", [
+        u2_space_reverse_properties("y"),
+        tailwind.style_rule(":where(& > :not(:last-child))", [tailwind.decl("--tw-sort", "column-gap"), tailwind.decl("--tw-space-y-reverse", "1")]),
+    ])
+
+    ds.static_utility("accent-auto", [("accent-color", "auto")])
+    ds.color_utility("accent", ["--accent-color", "--color"], tailwind.props("accent-color"))
+    ds.color_utility("caret", ["--caret-color", "--color"], tailwind.props("caret-color"))
+    ds.color_utility("divide", ["--divide-color", "--border-color", "--color"], u2_h(.Divide))
+
+    ds.static_utility("place-self-auto", [("place-self", "auto")])
+    ds.static_utility("place-self-start", [("place-self", "start")])
+    ds.static_utility("place-self-end", [("place-self", "end")])
+    ds.static_utility("place-self-center", [("place-self", "center")])
+    ds.static_utility("place-self-end-safe", [("place-self", "safe end")])
+    ds.static_utility("place-self-center-safe", [("place-self", "safe center")])
+    ds.static_utility("place-self-stretch", [("place-self", "stretch")])
+
+    ds.static_utility("self-auto", [("align-self", "auto")])
+    ds.static_utility("self-start", [("align-self", "flex-start")])
+    ds.static_utility("self-end", [("align-self", "flex-end")])
+    ds.static_utility("self-center", [("align-self", "center")])
+    ds.static_utility("self-end-safe", [("align-self", "safe flex-end")])
+    ds.static_utility("self-center-safe", [("align-self", "safe center")])
+    ds.static_utility("self-stretch", [("align-self", "stretch")])
+    ds.static_utility("self-baseline", [("align-self", "baseline")])
+    ds.static_utility("self-baseline-last", [("align-self", "last baseline")])
+
+    ds.static_utility("justify-self-auto", [("justify-self", "auto")])
+    ds.static_utility("justify-self-start", [("justify-self", "flex-start")])
+    ds.static_utility("justify-self-end", [("justify-self", "flex-end")])
+    ds.static_utility("justify-self-center", [("justify-self", "center")])
+    ds.static_utility("justify-self-end-safe", [("justify-self", "safe flex-end")])
+    ds.static_utility("justify-self-center-safe", [("justify-self", "safe center")])
+    ds.static_utility("justify-self-stretch", [("justify-self", "stretch")])
+
+    let overflows: Vec<str> = ["auto", "hidden", "clip", "visible", "scroll"]
+    for v in overflows {
+        ds.static_utility("overflow-${v}", [("overflow", v.clone())])
+        ds.static_utility("overflow-x-${v}", [("overflow-x", v.clone())])
+        ds.static_utility("overflow-y-${v}", [("overflow-y", v.clone())])
+    }
+    let overscrolls: Vec<str> = ["auto", "contain", "none"]
+    for v in overscrolls {
+        ds.static_utility("overscroll-${v}", [("overscroll-behavior", v.clone())])
+        ds.static_utility("overscroll-x-${v}", [("overscroll-behavior-x", v.clone())])
+        ds.static_utility("overscroll-y-${v}", [("overscroll-behavior-y", v.clone())])
+    }
+
+    ds.static_utility("scroll-auto", [("scroll-behavior", "auto")])
+    ds.static_utility("scroll-smooth", [("scroll-behavior", "smooth")])
+
+    ds.static_utility("scrollbar-auto", [("scrollbar-width", "auto")])
+    ds.static_utility("scrollbar-thin", [("scrollbar-width", "thin")])
+    ds.static_utility("scrollbar-none", [("scrollbar-width", "none")])
+
+    ds.color_utility("scrollbar-thumb", ["--color"], u2_h(.Scrollbar { part: "thumb" }))
+    ds.color_utility("scrollbar-track", ["--color"], u2_h(.Scrollbar { part: "track" }))
+
+    ds.static_utility("scrollbar-gutter-auto", [("scrollbar-gutter", "auto")])
+    ds.static_utility("scrollbar-gutter-stable", [("scrollbar-gutter", "stable")])
+    ds.static_utility("scrollbar-gutter-both", [("scrollbar-gutter", "stable both-edges")])
+
+    ds.static_utility("truncate", [("overflow", "hidden"), ("text-overflow", "ellipsis"), ("white-space", "nowrap")])
+
+    ds.static_utility("text-ellipsis", [("text-overflow", "ellipsis")])
+    ds.static_utility("text-clip", [("text-overflow", "clip")])
+
+    ds.static_utility("hyphens-none", [("-webkit-hyphens", "none"), ("hyphens", "none")])
+    ds.static_utility("hyphens-manual", [("-webkit-hyphens", "manual"), ("hyphens", "manual")])
+    ds.static_utility("hyphens-auto", [("-webkit-hyphens", "auto"), ("hyphens", "auto")])
+
+    ds.static_utility("whitespace-normal", [("white-space", "normal")])
+    ds.static_utility("whitespace-nowrap", [("white-space", "nowrap")])
+    ds.static_utility("whitespace-pre", [("white-space", "pre")])
+    ds.static_utility("whitespace-pre-line", [("white-space", "pre-line")])
+    ds.static_utility("whitespace-pre-wrap", [("white-space", "pre-wrap")])
+    ds.static_utility("whitespace-break-spaces", [("white-space", "break-spaces")])
+
+    ds.functional_utility("tab", tailwind.Functional { bare: u2_b(.Integer), handle: tailwind.props("tab-size") })
+
+    ds.static_utility("text-wrap", [("text-wrap", "wrap")])
+    ds.static_utility("text-nowrap", [("text-wrap", "nowrap")])
+    ds.static_utility("text-balance", [("text-wrap", "balance")])
+    ds.static_utility("text-pretty", [("text-wrap", "pretty")])
+    ds.static_utility("break-normal", [("overflow-wrap", "normal"), ("word-break", "normal")])
+    ds.static_utility("break-all", [("word-break", "break-all")])
+    ds.static_utility("break-keep", [("word-break", "keep-all")])
+
+    ds.static_utility("wrap-anywhere", [("overflow-wrap", "anywhere")])
+    ds.static_utility("wrap-break-word", [("overflow-wrap", "break-word")])
+    ds.static_utility("wrap-normal", [("overflow-wrap", "normal")])
+
+    // border-radius
+    let radii: Vec<(str, Vec<str>)> = [
+        ("rounded", ["border-radius"]),
+        ("rounded-s", ["border-start-start-radius", "border-end-start-radius"]),
+        ("rounded-e", ["border-start-end-radius", "border-end-end-radius"]),
+        ("rounded-t", ["border-top-left-radius", "border-top-right-radius"]),
+        ("rounded-r", ["border-top-right-radius", "border-bottom-right-radius"]),
+        ("rounded-b", ["border-bottom-right-radius", "border-bottom-left-radius"]),
+        ("rounded-l", ["border-top-left-radius", "border-bottom-left-radius"]),
+        ("rounded-ss", ["border-start-start-radius"]),
+        ("rounded-se", ["border-start-end-radius"]),
+        ("rounded-ee", ["border-end-end-radius"]),
+        ("rounded-es", ["border-end-start-radius"]),
+        ("rounded-tl", ["border-top-left-radius"]),
+        ("rounded-tr", ["border-top-right-radius"]),
+        ("rounded-br", ["border-bottom-right-radius"]),
+        ("rounded-bl", ["border-bottom-left-radius"]),
+    ]
+    for (r, ps) in radii {
+        ds.functional_utility(r, tailwind.Functional {
+            theme_keys: ["--radius"],
+            handle: tailwind.Handle.Props { properties: ps.clone() },
+            static_values: [("none", u2_decls(ps, "0")), ("full", u2_decls(ps, "calc(infinity * 1px)"))],
+        })
+    }
+}
+
+/// Function `f` compiling candidate `c`.
+pub fn tailwind.u2_compile(f: tailwind.U2Fn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value: cv, modifier, .. } = c.base else { return .Skip }
+    match f {
+        .Scale { negative } => {
+            let .Some(v) = cv else { return .Skip }
+            if modifier.is_some() { return .Skip }
+            let value = match v {
+                .Arbitrary { value: a, .. } => {
+                    let s = if negative { "calc(${a} * -1)" } else { a.clone() }
+                    return .Nodes { nodes: [tailwind.decl("scale", s)] }
+                },
+                .Named { value: n, .. } => {
+                    let r = theme.resolve(.Some(n.clone()), ["--scale"])
+                    if r.is_none() && tailwind.is_positive_integer(n) { r = .Some("${n}%") }
+                    let .Some(s) = r else { return .Skip }
+                    s
+                },
+            }
+            let s = if negative { "calc(${value} * -1)" } else { value }
+            .Nodes { nodes: [
+                u2_scale_properties(),
+                tailwind.decl("--tw-scale-x", s),
+                tailwind.decl("--tw-scale-y", s),
+                tailwind.decl("--tw-scale-z", s),
+                tailwind.decl("scale", "var(--tw-scale-x) var(--tw-scale-y)"),
+            ] }
+        },
+        .Rotate { negative } => {
+            let .Some(v) = cv else { return .Skip }
+            if modifier.is_some() { return .Skip }
+            let value = match v {
+                .Arbitrary { data_type, value: a } => {
+                    let t: Option<str> = match data_type {
+                        .Some(d) => .Some(d.clone()),
+                        .None => match tailwind.infer_data_type(a, [.Angle, .Vector]) { .Some(d) => .Some(d.name()), .None => .None },
+                    }
+                    if t is .Some(name) {
+                        if name == "vector" { return .Nodes { nodes: [tailwind.decl("rotate", "${a} var(--tw-rotate)")] } }
+                    }
+                    a.clone()
+                },
+                .Named { value: n, .. } => {
+                    let r = theme.resolve(.Some(n.clone()), ["--rotate"])
+                    if r.is_none() && tailwind.is_positive_integer(n) { r = .Some("${n}deg") }
+                    let .Some(s) = r else { return .Skip }
+                    s
+                },
+            }
+            .Nodes { nodes: [tailwind.decl("rotate", if negative { "calc(${value} * -1)" } else { value })] }
+        },
+        .Transform => {
+            if modifier.is_some() { return .Skip }
+            let value = match cv {
+                .None => u2_transform_value(),
+                .Some(.Arbitrary { value: a, .. }) => a.clone(),
+                .Some(.Named { .. }) => return .Skip,
+            }
+            .Nodes { nodes: [u2_transform_properties(), tailwind.decl("transform", value)] }
+        },
+        _ => .Skip,
+    }
+}
+
+/// Function `f` as a `handle` of `value`.
+pub fn tailwind.u2_handle(f: tailwind.U2Fn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .BorderSpacing { axis } => {
+            let out: Vec<tailwind.Node> = [u2_border_spacing_properties()]
+            if axis != "y" { out.push(tailwind.decl("--tw-border-spacing-x", value)) }
+            if axis != "x" { out.push(tailwind.decl("--tw-border-spacing-y", value)) }
+            out.push(tailwind.decl("border-spacing", "var(--tw-border-spacing-x) var(--tw-border-spacing-y)"))
+            .Some(out)
+        },
+        .Translate { axis } => {
+            let out: Vec<tailwind.Node> = [u2_translate_properties()]
+            if axis.is_empty() {
+                out.push(tailwind.decl("--tw-translate-x", value))
+                out.push(tailwind.decl("--tw-translate-y", value))
+            } else {
+                out.push(tailwind.decl("--tw-translate-${axis}", value))
+            }
+            let t = if axis == "z" { "var(--tw-translate-x) var(--tw-translate-y) var(--tw-translate-z)" } else { "var(--tw-translate-x) var(--tw-translate-y)" }
+            out.push(tailwind.decl("translate", t))
+            .Some(out)
+        },
+        .ScaleAxis { axis } => {
+            let s = if axis == "z" { "var(--tw-scale-x) var(--tw-scale-y) var(--tw-scale-z)" } else { "var(--tw-scale-x) var(--tw-scale-y)" }
+            .Some([u2_scale_properties(), tailwind.decl("--tw-scale-${axis}", value), tailwind.decl("scale", s)])
+        },
+        .RotateAxis { axis } => {
+            let upper = std.text.ascii_upper_str(axis)
+            .Some([
+                u2_transform_properties(),
+                tailwind.decl("--tw-rotate-${axis}", "rotate${upper}(${value})"),
+                tailwind.decl("transform", u2_transform_value()),
+            ])
+        },
+        .Skew { axis } => {
+            let out: Vec<tailwind.Node> = [u2_transform_properties()]
+            if axis != "y" { out.push(tailwind.decl("--tw-skew-x", "skewX(${value})")) }
+            if axis != "x" { out.push(tailwind.decl("--tw-skew-y", "skewY(${value})")) }
+            out.push(tailwind.decl("transform", u2_transform_value()))
+            .Some(out)
+        },
+        .Space { axis } => {
+            let zero = u2_is_zero(value)
+            let sort = if axis == "x" { "row-gap" } else { "column-gap" }
+            let side = if axis == "x" { "inline" } else { "block" }
+            let start = if zero { "0" } else { "calc(${value} * var(--tw-space-${axis}-reverse))" }
+            let end = if zero { "0" } else { "calc(${value} * calc(1 - var(--tw-space-${axis}-reverse)))" }
+            .Some([
+                u2_space_reverse_properties(axis),
+                tailwind.style_rule(":where(& > :not(:last-child))", [
+                    tailwind.decl("--tw-sort", sort),
+                    tailwind.decl("--tw-space-${axis}-reverse", "0"),
+                    tailwind.decl("margin-${side}-start", start),
+                    tailwind.decl("margin-${side}-end", end),
+                ]),
+            ])
+        },
+        .Divide => .Some([
+            tailwind.style_rule(":where(& > :not(:last-child))", [
+                tailwind.decl("--tw-sort", "divide-color"),
+                tailwind.decl("border-color", value),
+            ]),
+        ]),
+        .Scrollbar { part } => .Some([
+            u2_scrollbar_color_properties(),
+            tailwind.decl("--tw-scrollbar-${part}", value),
+            tailwind.decl("scrollbar-color", "var(--tw-scrollbar-thumb) var(--tw-scrollbar-track)"),
+        ]),
+        _ => .None,
+    }
+}
+
+/// Function `f` as a `handleBareValue` of `value`.
+pub fn tailwind.u2_bare(f: tailwind.U2Fn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .Percent => if tailwind.is_positive_integer(value) { .Some("${value}%") } else { .None },
+        .Degrees => if tailwind.is_positive_integer(value) { .Some("${value}deg") } else { .None },
+        .Integer => if tailwind.is_positive_integer(value) { .Some(value.clone()) } else { .None },
+        .Repeat => if tailwind.is_strict_positive_integer(value) { .Some("repeat(${value}, minmax(0, 1fr))") } else { .None },
+        _ => .None,
+    }
+}

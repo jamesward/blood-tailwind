@@ -1,0 +1,108 @@
+/// Tailwind classes on a type, checked and compiled to CSS when the program is compiled:
+///
+///     @derive(tailwind.Classes)
+///     @tailwind.Classes(class: "bg-slate-950 hover:bg-slate-900 md:p-8")
+///     pub struct Card {}
+///
+/// `Card.class()` is the classes; `Card.css()` Tailwind's CSS for just them. A class Tailwind
+/// doesn't have doesn't compile.
+namespace tailwind
+
+/// What `@tailwind.Classes(...)` carries.
+pub struct tailwind.ClassesAttrs {
+    /// The classes, whitespace-separated.
+    pub class: str = ""
+}
+
+/// Classes checked when compiled.
+@deriver(tailwind.derive_classes, attrs: tailwind.ClassesAttrs)
+pub trait tailwind.Classes {
+    /// The classes, a space between each.
+    fn class() -> str
+    /// The stylesheet for the classes: Tailwind's theme variables they use, and their utilities.
+    fn css() -> str
+}
+
+/// The classes of `text`.
+pub fn tailwind.split_classes(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        for w in line.split(" ") {
+            let t = w.trim()
+            if !t.is_empty() { out.push(t) }
+        }
+    }
+    out
+}
+
+/// Tailwind's default theme and utilities, read once when the program is compiled.
+pub const tailwind.DEFAULT: tailwind.Compiler = tailwind.compiler(tailwind.default_css())
+
+/// Stylesheet `css` read, for a `const`: what doesn't read is kept as `error`, which each derive
+/// using it then reports.
+pub fn tailwind.compiler(css: str) -> tailwind.Compiler {
+    tailwind.Compiler.new(css) catch { tailwind.BadCss { reason } => tailwind.Compiler { ds: tailwind.DesignSystem.new(tailwind.Theme.new()), ast: [], usage: tailwind.Usage {}, error: .Some(reason.clone()) } }
+}
+
+/// The deriver of `tailwind.Classes`, on Tailwind's default theme.
+@budget(max_steps: 4000000000)
+pub fn tailwind.derive_classes(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    tailwind.derive_classes_with(s, tailwind.DEFAULT)?
+}
+
+/// A deriver of classes on stylesheet `compiler`: for a trait of your own, with your own theme.
+///
+///     pub const app.TAILWIND: tailwind.Compiler = tailwind.compiler("""
+///         @import "tailwindcss";
+///         @theme { --color-brand: #123456; }
+///         """)
+///
+///     @deriver(app.derive_classes, attrs: tailwind.ClassesAttrs)
+///     pub trait app.Classes {
+///         fn class() -> str
+///         fn css() -> str
+///     }
+///
+///     @budget(max_steps: 4000000000)
+///     pub fn app.derive_classes(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+///         tailwind.derive_classes_with(s, app.TAILWIND)
+///     }
+///
+/// `class()` is the type's classes; `css()` the stylesheet for them and for the classes of the
+/// types of its fields that have the same trait (and theirs), so a page's type can have the CSS
+/// of the components it holds.
+pub fn tailwind.derive_classes_with(s: std.meta.Schema, compiler: tailwind.Compiler) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    if compiler.error is .Some(e) { fail std.meta.Refused { field: "", reason: "tailwind: ${e}" } }
+    let text = std.meta.attr_str(std.meta.def_attrs(s, s.target), "class", "")?
+    let classes = tailwind.split_classes(text)
+    let (_, invalid) = tailwind.compile_candidates(classes, compiler.ds)
+    if !invalid.is_empty() {
+        fail std.meta.Refused { field: "", reason: tailwind.why_not(invalid[0], compiler.ds) }
+    }
+    let all = classes.clone()
+    let seen: Vec<u64> = [s.target.id]
+    for f in std.meta.Schema.fields(s) { held_classes(s, f.ty, mut all, mut seen, 0)? }
+    let css = compiler.build(all)
+    let b = std.meta.builder(s)
+    let cl = std.meta.str_lit(mut b, std.text.join(classes, " "))
+    let cs = std.meta.str_lit(mut b, css)
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "class", overflow: .Default, body: cl },
+        std.meta.ImplFn { name: "css", overflow: .Default, body: cs },
+    ])
+}
+
+/// `all` with the classes of type `ty` and of the types it holds (in `Vec`, `Option`, …, and
+/// its fields), where they have this trait's attributes.
+priv fn held_classes(s: std.meta.Schema, ty: std.meta.Ty, mut all: Vec<str>, mut seen: Vec<u64>, depth: u64) fails { std.meta.Refused } {
+    if depth > 16 { return }
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return }
+    for a in args { held_classes(s, a, mut all, mut seen, depth + 1)? }
+    if seen.contains(def.id) { return }
+    seen.push(def.id)
+    let text = std.meta.attr_str(std.meta.def_attrs(s, def), "class", "")?
+    for c in tailwind.split_classes(text) { if !all.contains(c) { all.push(c.clone()) } }
+    let info = std.meta.def_info(s, def)
+    let .Struct { fields, .. } = info.shape else { return }
+    for f in fields { held_classes(s, f.ty, mut all, mut seen, depth + 1)? }
+}

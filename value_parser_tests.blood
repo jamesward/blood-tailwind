@@ -1,0 +1,12 @@
+namespace tailwind
+
+test "value parser: reads and writes a value as it was" {
+    for v in ["calc(var(--spacing) * 4)", "rgb(0 0 0 / 0.1), 0 1px 2px -1px", "url('a b.png')", "min(1px,2px)"] {
+        assert tailwind.value_to_css(tailwind.parse_value(v)) == v
+    }
+}
+
+test "segment: splits outside brackets and strings" {
+    assert tailwind.segment("hover:[&:focus]:bg-(--x:y)", ':') == ["hover", "[&:focus]", "bg-(--x:y)"]
+    assert tailwind.segment("a/\"b/c\"", '/') == ["a", "\"b/c\""]
+}

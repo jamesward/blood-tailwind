@@ -1,0 +1,185 @@
+/// A theme's variables, as Tailwind keeps them (`theme.ts`): what `@theme` blocks set, and how a
+/// class's value resolves to one.
+namespace tailwind
+
+/// How an `@theme` block's variables behave: `@theme inline reference { … }`.
+@derive(Copy, Eq)
+pub struct tailwind.ThemeOptions {
+    /// Utilities use the value itself, not `var(--name)`.
+    pub inline: bool = false
+    /// The variable isn't written out.
+    pub reference: bool = false
+    /// A later non-default value wins over it.
+    pub default: bool = false
+    /// Always written out, used or not.
+    pub static_: bool = false
+}
+
+/// A theme variable's value.
+pub struct tailwind.ThemeValue {
+    pub value: str
+    pub options: tailwind.ThemeOptions
+}
+
+/// A theme: its variables in the order they were set.
+pub struct tailwind.Theme {
+    pub values: Map<str, tailwind.ThemeValue>
+    pub keyframes: Vec<tailwind.Node>
+}
+
+/// An empty theme.
+pub fn tailwind.Theme.new() -> tailwind.Theme { tailwind.Theme { values: Map.new(), keyframes: [] } }
+
+/// Variables that one namespace's lookups skip: `--font` isn't `--font-weight`'s.
+priv fn ignored(ns: str) -> Vec<str> {
+    match ns {
+        "--font" => ["--font-weight", "--font-size"],
+        "--inset" => ["--inset-shadow", "--inset-ring"],
+        "--text" => ["--text-color", "--text-decoration-color", "--text-decoration-thickness", "--text-indent", "--text-shadow", "--text-underline-offset"],
+        "--grid-column" => ["--grid-column-start", "--grid-column-end"],
+        "--grid-row" => ["--grid-row-start", "--grid-row-end"],
+        _ => [],
+    }
+}
+
+priv fn is_ignored(key: str, ns: str) -> bool {
+    for k in ignored(ns) {
+        if key == k || key.starts_with("${k}-") { return true }
+    }
+    false
+}
+
+/// Sets `key`: `initial` removes it, and `--name-*: initial` the namespace.
+pub fn tailwind.Theme.add(mut t: tailwind.Theme, key: str, value: str, options: tailwind.ThemeOptions) fails { tailwind.BadCss } {
+    if key.ends_with("-*") {
+        if value != "initial" { fail tailwind.BadCss { reason: "Invalid theme value `${value}` for namespace `${key}`" } }
+        if key == "--*" { t.values.clear() } else { clear_namespace(mut t, key[0..key.len() - 2]) }
+    }
+    if options.default {
+        if t.values.get_view(key) is .Some(existing) {
+            if !existing.options.default { return }
+        }
+    }
+    if value == "initial" {
+        let _ = t.values.shift_remove(key)
+    } else if t.values.index_of_opt(key) is .Some(i) {
+        t.values.with_value_mut(i) { v => v.value = value.clone(); v.options = options }
+    } else {
+        t.values.insert(key.clone(), tailwind.ThemeValue { value: value.clone(), options })
+    }
+}
+
+priv fn clear_namespace(mut t: tailwind.Theme, ns: str) {
+    let skip = ignored(ns)
+    let gone: Vec<str> = []
+    for key in t.values.keys_view() {
+        if !key.starts_with(ns) { continue }
+        let kept = for s in skip { if key.starts_with(s) { break true } } else { false }
+        if !kept { gone.push(key.clone()) }
+    }
+    for key in gone { let _ = t.values.shift_remove(key) }
+}
+
+/// The value of the first of `keys` the theme has.
+pub fn tailwind.Theme.get(t: tailwind.Theme, keys: Vec<str>) -> Option<str> {
+    for k in keys {
+        if t.values.get_view(k) is .Some(v) { return .Some(v.value.clone()) }
+    }
+    .None
+}
+
+/// The names under each of `namespaces` (`red-500` of `--color-red-500`), but nested ones.
+pub fn tailwind.Theme.keys_in(t: tailwind.Theme, namespaces: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for ns in namespaces {
+        let prefix = "${ns}-"
+        for key in t.values.keys_view() {
+            if !key.starts_with(prefix) { continue }
+            if key[2..key.len()].contains("--") { continue }
+            if is_ignored(key, ns) { continue }
+            out.push(key[prefix.len()..key.len()].clone())
+        }
+    }
+    out
+}
+
+priv fn resolve_key(t: tailwind.Theme, value: Option<str>, namespaces: Vec<str>) -> Option<str> {
+    for ns in namespaces {
+        let key = match value { .Some(v) => "${ns}-${v}", .None => ns.clone() }
+        if !t.values.contains(key) {
+            let .Some(v) = value else { continue }
+            if !v.contains(".") { continue }
+            key = "${ns}-${v.replace(".", "_")}"
+            if !t.values.contains(key) { continue }
+        }
+        if is_ignored(key, ns) { continue }
+        return .Some(key)
+    }
+    .None
+}
+
+priv fn var_of(t: tailwind.Theme, key: str) -> Option<str> {
+    let .Some(v) = t.values.get_view(key) else { return .None }
+    if v.options.reference { return .Some("var(${tailwind.escape(key)}, ${v.value})") }
+    .Some("var(${tailwind.escape(key)})")
+}
+
+/// What a class's `value` under `namespaces` is: `var(--color-red-500)` for `red-500` under
+/// `--color`, or the value itself when it's inline. `.None` for the namespace's own variable.
+pub fn tailwind.Theme.resolve(t: tailwind.Theme, value: Option<str>, namespaces: Vec<str>) -> Option<str> {
+    t.resolve_inline(value, namespaces, false)
+}
+
+/// `resolve`, with the value itself when `inline`.
+pub fn tailwind.Theme.resolve_inline(t: tailwind.Theme, value: Option<str>, namespaces: Vec<str>, inline: bool) -> Option<str> {
+    let .Some(key) = resolve_key(t, value, namespaces) else { return .None }
+    let .Some(v) = t.values.get_view(key) else { return .None }
+    if inline || v.options.inline { return .Some(v.value.clone()) }
+    var_of(t, key)
+}
+
+/// Whether variable `key` is always written out, used or not.
+pub fn tailwind.Theme.is_static(t: tailwind.Theme, key: str) -> bool {
+    let .Some(v) = t.values.get_view(key) else { return false }
+    v.options.static_
+}
+
+/// The value of the variable a class's `value` names, never `var(…)`.
+pub fn tailwind.Theme.resolve_value(t: tailwind.Theme, value: Option<str>, namespaces: Vec<str>) -> Option<str> {
+    let .Some(key) = resolve_key(t, value, namespaces) else { return .None }
+    let .Some(v) = t.values.get_view(key) else { return .None }
+    .Some(v.value.clone())
+}
+
+/// The variables under `namespace`, by their names after it: `md` for `--breakpoint-md`.
+pub fn tailwind.Theme.namespace(t: tailwind.Theme, ns: str) -> Vec<(Option<str>, str)> {
+    let out: Vec<(Option<str>, str)> = []
+    let prefix = "${ns}-"
+    for i in 0..t.values.len() {
+        let key = t.values.keys_view()[i]
+        let value = t.values.values_view()[i].value.clone()
+        if key == ns {
+            out.push((.None, value))
+        } else if key.starts_with("${prefix}-") {
+            out.push((.Some(key[ns.len()..key.len()].clone()), value))
+        } else if key.starts_with(prefix) {
+            out.push((.Some(key[prefix.len()..key.len()].clone()), value))
+        }
+    }
+    out
+}
+
+/// `resolve`, with the values of `nested` variables under the one it resolves to: `--text-sm`
+/// with `--text-sm--line-height` as `("--line-height", "var(--text-sm--line-height)")`.
+pub fn tailwind.Theme.resolve_with(t: tailwind.Theme, value: str, namespaces: Vec<str>, nested: Vec<str>) -> Option<(str, Vec<(str, str)>)> {
+    let .Some(key) = resolve_key(t, .Some(value.clone()), namespaces) else { return .None }
+    let extra: Vec<(str, str)> = []
+    for name in nested {
+        let nested_key = "${key}${name}"
+        let .Some(v) = t.values.get_view(nested_key) else { continue }
+        if v.options.inline { extra.push((name.clone(), v.value.clone())) } else { extra.push((name.clone(), var_of(t, nested_key) ?? "")) }
+    }
+    let .Some(v) = t.values.get_view(key) else { return .None }
+    if v.options.inline { return .Some((v.value.clone(), extra)) }
+    .Some((var_of(t, key) ?? "", extra))
+}

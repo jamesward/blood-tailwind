@@ -1,0 +1,282 @@
+/// Variants a stylesheet defines with `@custom-variant` (`index.ts`, `variants.ts`'s `fromAst`),
+/// and `@variant` used in a stylesheet's rules (`substituteAtVariant`).
+namespace tailwind
+
+/// A `@custom-variant` read: how it applies, which rules it makes, and the variants its body
+/// uses with `@variant`.
+priv struct CvDef {
+    f: tailwind.VariantFn
+    compounds: tailwind.Compounds
+    dependencies: Vec<str>
+}
+
+/// Registers each `@custom-variant` of `nodes` (in the order the stylesheet has them): a selector
+/// list (`@custom-variant hocus (&:hover, &:focus);`) or a body with `@slot`.
+pub fn tailwind.register_custom_variants(mut ds: tailwind.DesignSystem, nodes: Vec<tailwind.Node>) fails { tailwind.BadCss } {
+    // Each name once, where the stylesheet first has it; its last definition wins
+    let names: Vec<str> = []
+    let defs: Map<str, CvDef> = Map.new()
+    for n in nodes {
+        let .AtRule { params, nodes: body, .. } = n else { continue }
+        let parts = tailwind.segment(params, ' ')
+        let name = parts[0].clone()
+        let selector = if parts.len() > 1 { parts[1].clone() } else { "" }
+        if !cv_is_valid_name(name) {
+            fail tailwind.BadCss { reason: "`@custom-variant ${name}` defines an invalid variant name. Variants should only contain alphanumeric, dashes, or underscore characters and start with a lowercase letter or number." }
+        }
+        if !body.is_empty() && !selector.is_empty() {
+            fail tailwind.BadCss { reason: "`@custom-variant ${name}` cannot have both a selector and a body." }
+        }
+        let def = if body.is_empty() { cv_from_selector(name, selector)? } else { cv_from_body(body) }
+        if !defs.contains(name) { names.push(name.clone()) }
+        defs.insert(name, def)
+    }
+
+    // Pre-register the variant to ensure its position in the variant list is based on the order
+    // we see them in the CSS.
+    for name in names {
+        let order = ds.next_order()
+        ds.variant(name, tailwind.VariantDef { kind: .Static, order, apply: .Custom { f: .Empty } })
+    }
+
+    // Register custom variants in order
+    for name in cv_topological_sort(names, defs)? {
+        let .Some(def) = defs.get_view(name) else { continue }
+        let order = ds.next_order()
+        ds.variant(name, tailwind.VariantDef { kind: .Static, order, apply: .Custom { f: def.f.clone() }, compounds: def.compounds })
+    }
+}
+
+/// `@custom-variant name (selectors…);`: style rule selectors and at-rules, the slot's nodes in
+/// each.
+priv fn cv_from_selector(name: str, selector: str) -> CvDef fails { tailwind.BadCss } {
+    if selector.is_empty() { fail tailwind.BadCss { reason: "`@custom-variant ${name}` has no selector or body." } }
+    let inner = if selector.len() >= 2 { selector[1..selector.len() - 1].clone() } else { "" }
+    let selectors = tailwind.segment(inner, ',')
+    let some_empty = for s in selectors { if s.trim().is_empty() { break true } } else { false }
+    if selectors.is_empty() || some_empty {
+        fail tailwind.BadCss { reason: "`@custom-variant ${name} (${std.text.join(selectors, ",")})` selector is invalid." }
+    }
+    let at_rules: Vec<str> = []
+    let style_rules: Vec<str> = []
+    for s in selectors {
+        let t = s.trim()
+        if t.starts_with("@") { at_rules.push(t) } else { style_rules.push(t) }
+    }
+    let scope = for p in at_rules { if p.starts_with("@scope") { break true } } else { false }
+    let all = style_rules.clone()
+    for p in at_rules { all.push(p.clone()) }
+    CvDef { f: .CustomSelectors { style_rules, at_rules, scope }, compounds: tailwind.compounds_for_selectors(all), dependencies: [] }
+}
+
+/// `@custom-variant name { … @slot; … }`: `Variants.fromAst`.
+priv fn cv_from_body(body: Vec<tailwind.Node>) -> CvDef {
+    let selectors: Vec<str> = []
+    let dependencies: Vec<str> = []
+    let uses = CvUses {}
+    cv_walk_body(body, mut selectors, mut dependencies, mut uses)
+    CvDef {
+        f: .CustomBody { nodes: body.clone(), uses_at_variant: uses.at_variant, scope: uses.at_scope },
+        compounds: tailwind.compounds_for_selectors(selectors),
+        dependencies,
+    }
+}
+
+/// What a `@custom-variant`'s body uses.
+@derive(Copy)
+priv struct CvUses {
+    at_variant: bool = false
+    at_scope: bool = false
+}
+
+/// The selectors of the rules and at-rules in `nodes` (but `@variant` and `@slot`), and the
+/// variants `@variant` uses there.
+priv fn cv_walk_body(nodes: Vec<tailwind.Node>, mut selectors: Vec<str>, mut dependencies: Vec<str>, mut uses: CvUses) {
+    for n in nodes {
+        match n {
+            .Rule { selector, nodes: c } => {
+                selectors.push(selector.clone())
+                cv_walk_body(c, mut selectors, mut dependencies, mut uses)
+            },
+            .AtRule { name, params, nodes: c } => {
+                if name == "@variant" {
+                    uses.at_variant = true
+                    if !dependencies.contains(params) { dependencies.push(params.clone()) }
+                } else if name != "@slot" {
+                    if name == "@scope" { uses.at_scope = true }
+                    selectors.push("${name} ${params}")
+                }
+                cv_walk_body(c, mut selectors, mut dependencies, mut uses)
+            },
+            .Context { nodes: c, .. } => cv_walk_body(c, mut selectors, mut dependencies, mut uses),
+            .AtRoot { nodes: c } => cv_walk_body(c, mut selectors, mut dependencies, mut uses),
+            _ => {},
+        }
+    }
+}
+
+/// Whether `name` is a variant name: `IS_VALID_VARIANT_NAME`, `/^@?[a-z0-9][a-zA-Z0-9_-]*(?<![_-])$/`.
+priv fn cv_is_valid_name(name: str) -> bool {
+    let start: u64 = if name.starts_with("@") { 1 } else { 0 }
+    let n = name.len()
+    if start >= n { return false }
+    let first = name.byte(start)
+    if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) { return false }
+    for i in start + 1..n {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { return false }
+    }
+    let last = name.byte(n - 1)
+    last != '_' && last != '-'
+}
+
+// ---- utils/topological-sort.ts ----
+
+/// The variants of `names` in an order that has each after the ones its body uses; a cycle fails.
+priv fn cv_topological_sort(names: Vec<str>, graph: Map<str, CvDef>) -> Vec<str> fails { tailwind.BadCss } {
+    let seen: Set<str> = Set.new()
+    let wip: Set<str> = Set.new()
+    let sorted: Vec<str> = []
+    let path: Vec<str> = []
+    for name in names { cv_visit(name, graph, mut seen, mut wip, mut path, mut sorted)? }
+    sorted
+}
+
+priv fn cv_visit(node: str, graph: Map<str, CvDef>, mut seen: Set<str>, mut wip: Set<str>, mut path: Vec<str>, mut sorted: Vec<str>) fails { tailwind.BadCss } {
+    let .Some(def) = graph.get_cloned(node) else { return }
+    if seen.contains(node) { return }
+    // Circular dependency detected
+    if wip.contains(node) { fail tailwind.BadCss { reason: cv_circular_dependency(path, node) } }
+    wip.insert(node.clone())
+    for dependency in def.dependencies {
+        path.push(node.clone())
+        cv_visit(dependency, graph, mut seen, mut wip, mut path, mut sorted)?
+        path.truncate(path.len() - 1)
+    }
+    seen.insert(node.clone())
+    wip.remove(node)
+    sorted.push(node.clone())
+}
+
+/// The circular dependency error: each variant of the cycle, with the one it uses.
+priv fn cv_circular_dependency(path: Vec<str>, start: str) -> str {
+    let nodes: Vec<tailwind.Node> = []
+    for i in 0..path.len() {
+        let next = if i + 1 < path.len() { path[i + 1] } else { start }
+        nodes.push(tailwind.at_rule("@custom-variant", path[i], [tailwind.at_rule("@variant", next, [])]))
+    }
+    let output = tailwind.to_css(nodes).replace(";", " { … }")
+    let marker = "@custom-variant ${start} {"
+    let at = output.find(marker) catch { NotFound {} => output.len() }
+    if at < output.len() {
+        output = "${output[0..at]}@custom-variant ${start} { /* ← */${output[at + marker.len()..output.len()]}"
+    }
+    "Circular dependency detected in custom variants:\n\n${output}"
+}
+
+// ---- applying custom variants ----
+
+/// How a stylesheet's variant `f` changes rule `node`: `.None` for the variant functions that
+/// aren't one.
+priv fn cv_apply_variant_fn(f: tailwind.VariantFn, node: tailwind.Node, ds: tailwind.DesignSystem) -> Option<tailwind.Node> {
+    match f {
+        .Empty => .Some(node.clone()),
+        .CustomSelectors { style_rules, at_rules, scope } => {
+            let inner = tailwind.nodes_of(node)
+            let slot: Vec<tailwind.Node> = if scope { [tailwind.Node.Context { source: "user", nodes: inner }] } else { inner }
+            let nodes: Vec<tailwind.Node> = []
+            if !style_rules.is_empty() { nodes.push(tailwind.style_rule(std.text.join(style_rules, ", "), slot.clone())) }
+            for s in at_rules { nodes.push(tailwind.rule(s, slot.clone())) }
+            let out: Vec<tailwind.Node> = if scope { [tailwind.Node.Context { source: "variant", nodes }] } else { nodes }
+            .Some(tailwind.with_nodes(node, out))
+        },
+        .CustomBody { nodes, uses_at_variant, scope } => {
+            let body = nodes.clone()
+            // Tailwind throws here, when a class uses the variant; a class can't fail, so it
+            // makes no CSS.
+            if uses_at_variant { body = tailwind.substitute_at_variant(body, ds) catch { tailwind.BadCss { .. } => return .None } }
+            if scope {
+                let user: Vec<tailwind.Node> = [tailwind.Node.Context { source: "user", nodes: tailwind.nodes_of(node) }]
+                let filled = tailwind.substitute_at_slot(body, user)
+                return .Some(tailwind.with_nodes(node, [tailwind.Node.Context { source: "variant", nodes: filled }]))
+            }
+            .Some(tailwind.with_nodes(node, tailwind.substitute_at_slot(body, tailwind.nodes_of(node))))
+        },
+        _ => .None,
+    }
+}
+
+/// `ast` with each `@slot` replaced by `nodes`, and each `@keyframes` and `@property` moved to
+/// the stylesheet's top level: `substituteAtSlot`.
+pub fn tailwind.substitute_at_slot(ast: Vec<tailwind.Node>, nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in ast {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@slot" {
+                    for x in nodes { out.push(x.clone()) }
+                } else if name == "@keyframes" || name == "@property" {
+                    out.push(tailwind.at_root([tailwind.at_rule(name, params, c.clone())]))
+                } else {
+                    out.push(tailwind.at_rule(name, params, tailwind.substitute_at_slot(c, nodes)))
+                }
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.style_rule(selector, tailwind.substitute_at_slot(c, nodes))),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: tailwind.substitute_at_slot(c, nodes) }),
+            .AtRoot { nodes: c } => out.push(tailwind.at_root(tailwind.substitute_at_slot(c, nodes))),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+// ---- @variant ----
+
+/// `ast` with each `@variant name { … }` in its rules replaced by what variant `name` makes of
+/// its body.
+pub fn tailwind.substitute_at_variant(ast: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    let out: Vec<tailwind.Node> = []
+    for n in ast {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@variant" {
+                    // What replaces it is walked too: the `@variant`s in its body
+                    for x in tailwind.substitute_at_variant(cv_expand_at_variant(params, c, ds)?, ds)? { out.push(x.clone()) }
+                } else {
+                    out.push(tailwind.at_rule(name, params, tailwind.substitute_at_variant(c, ds)?))
+                }
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.style_rule(selector, tailwind.substitute_at_variant(c, ds)?)),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: tailwind.substitute_at_variant(c, ds)? }),
+            .AtRoot { nodes: c } => out.push(tailwind.at_root(tailwind.substitute_at_variant(c, ds)?)),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// `@variant params { nodes }`: for each of the variants `params` lists (`hover, focus`), the
+/// nodes with the stacked variants (`md:dark`) applied, innermost last.
+priv fn cv_expand_at_variant(params: str, nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    let out: Vec<tailwind.Node> = []
+    for compound in tailwind.segment(params, ',') {
+        // Starting with the `&` rule node
+        let node = tailwind.style_rule("&", nodes.clone())
+        let stacked = tailwind.segment(compound, ':')
+        let i = stacked.len()
+        while i > 0 {
+            i -= 1
+            let variant = stacked[i].trim()
+            if variant.is_empty() { fail tailwind.BadCss { reason: "Cannot use `@variant` with empty variant" } }
+            let .Some(v) = tailwind.parse_variant(variant, ds) else { fail tailwind.BadCss { reason: "Cannot use `@variant` with unknown variant: ${variant}" } }
+            let .Some(applied) = apply_variant(node, v, ds, 0) else { fail tailwind.BadCss { reason: "Cannot use `@variant` with variant: ${variant}" } }
+            node = applied
+        }
+        if node is .Rule { selector, nodes: c } && selector == "&" {
+            for x in c { out.push(x.clone()) }
+        } else {
+            out.push(node)
+        }
+    }
+    out
+}

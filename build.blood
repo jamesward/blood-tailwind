@@ -1,0 +1,506 @@
+/// A stylesheet read for Tailwind (`index.ts`'s `parseCss` and `compile`, `at-import.ts`): its
+/// imports, `@theme` blocks and `@tailwind utilities`, then built with classes.
+namespace tailwind
+
+/// A stylesheet read, ready to build with classes.
+pub struct tailwind.Compiler {
+    pub ds: tailwind.DesignSystem
+    /// The stylesheet, its functions evaluated: `@tailwind utilities` where the utilities go, and
+    /// the first `@theme` as `:root, :host` holding every theme variable and the theme slot.
+    pub ast: Vec<tailwind.Node>
+    /// What the stylesheet uses of the theme.
+    pub usage: tailwind.Usage
+    /// The classes it always builds: `@source inline(…)`.
+    pub inline: Vec<str> = []
+    /// The stylesheet itself, when it uses nothing of Tailwind's: it's built as it is.
+    pub plain: Option<str> = .None
+    /// Why the stylesheet didn't read, when `tailwind.compiler` read it.
+    pub error: Option<str> = .None
+}
+
+/// The default stylesheet: Tailwind's theme and utilities, without its preflight.
+pub fn tailwind.default_css() -> str {
+    "@import \"tailwindcss/theme.css\" layer(theme);\n@import \"tailwindcss/utilities.css\" layer(utilities);"
+}
+
+/// What reading a stylesheet's at-rules finds.
+priv struct Read {
+    theme: tailwind.Theme
+    first_theme: bool = true
+    has_utilities: bool = false
+    important: bool = false
+    /// Whether it uses any of Tailwind: `@theme`, `@tailwind utilities`, `@import`, ….
+    features: bool = false
+    /// The `@custom-variant` rules, in order.
+    custom_variants: Vec<tailwind.Node> = []
+    inline: Vec<str> = []
+    ignored: Vec<str> = []
+}
+
+/// A marker: the nodes of the `Context` it's the source of are only for reference (`@reference`,
+/// `@import "…" reference`), and aren't written out.
+pub fn tailwind.reference_source() -> str { "\u{0}reference" }
+
+/// Stylesheet `css` read: its imports, `@theme`, `@utility`, `@custom-variant`, `@variant`,
+/// `@apply`, `@source` and `@tailwind utilities` (`index.ts`'s `parseCss`).
+pub fn tailwind.Compiler.new(css: str) -> tailwind.Compiler fails { tailwind.BadCss } {
+    let parsed = tailwind.parse_css(css)?
+    let r = Read { theme: tailwind.Theme.new() }
+    let ast = imports(parsed, 0, mut r.features)?
+    let out = read_at_rules(ast, mut r, true, false)?
+    if !r.features && !uses_features(out) {
+        // Tailwind checks each `@utility`'s name as it reads it
+        for u in out {
+            let .AtRule { name, params, nodes } = u else { continue }
+            if name == "@utility" && tailwind.css_utility(params, nodes).is_none() { fail tailwind.BadCss { reason: invalid_utility_name(params) } }
+        }
+        let plain_ds = tailwind.DesignSystem.new(tailwind.Theme.new())
+        // Tailwind reads the `@custom-variant`s still: their errors are the stylesheet's
+        tailwind.register_custom_variants(mut plain_ds, r.custom_variants)?
+        return tailwind.Compiler { ds: move plain_ds, ast: [], usage: tailwind.Usage {}, plain: .Some(css.clone()) }
+    }
+    let ds = tailwind.DesignSystem.new(r.theme.clone())
+    ds.important = r.important
+    ds.ignored = r.ignored.clone()
+    tailwind.register_custom_variants(mut ds, r.custom_variants)?
+    // Tailwind registers each `@utility` with its node, then changes the node in place: its
+    // `@variant`s, CSS functions and `@apply`s are replaced before any class compiles. So the
+    // utilities here get their bodies once those are (`@apply` sets them again).
+    let filled = fill(tailwind.substitute_at_variant(out, ds)?, [], ds.theme)
+    for u in filled {
+        let .AtRule { name, params, nodes } = u else { continue }
+        if name != "@utility" { continue }
+        let .Some((root, kind, utility)) = tailwind.css_utility(params, nodes) else { fail tailwind.BadCss { reason: invalid_utility_name(params) } }
+        ds.utility(root, kind, tailwind.Compile.Css { utility })
+    }
+    filled = tailwind.substitute_at_apply(filled, mut ds)?
+    filled = [n.clone() for n in filled if !(n is .AtRule { name, .. } && name == "@utility")]
+    // the theme's keyframes, which go when no animation uses them
+    if !ds.theme.keyframes.is_empty() {
+        filled.push(tailwind.Node.Context { source: tailwind.theme_source(), nodes: [tailwind.at_root(ds.theme.keyframes.clone())] })
+    }
+    let usage = tailwind.Usage {}
+    tailwind.add_usage(filled, mut usage)
+    let inline = [c.clone() for c in r.inline if !r.ignored.contains(c)]
+    tailwind.Compiler { ds: move ds, ast: filled, usage, inline }
+}
+
+priv fn invalid_utility_name(params: str) -> str {
+    if !params.ends_with("-*") {
+        if params.ends_with("*") { return "`@utility ${params}` defines an invalid utility name. A functional utility must end in `-*`." }
+        if params.contains("*") { return "`@utility ${params}` defines an invalid utility name. The dynamic portion marked by `-*` must appear once at the end." }
+    }
+    "`@utility ${params}` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter."
+}
+
+/// Whether `nodes` use Tailwind's `@variant`, `@apply` or CSS functions, so the stylesheet isn't
+/// just CSS.
+priv fn uses_features(nodes: Vec<tailwind.Node>) -> bool {
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@variant" || name == "@apply" { return true }
+                if tailwind.has_css_function(params) || uses_features(c) { return true }
+            },
+            .Rule { nodes: c, .. } => { if uses_features(c) { return true } },
+            .Decl { value, .. } => { if tailwind.has_css_function(value) { return true } },
+            .Context { nodes: c, .. } => { if uses_features(c) { return true } },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// `nodes` with their at-rules read into `r`: the first `@theme` becomes `:root, :host`, the other
+/// `@theme`s, `@custom-variant`s and `@source`s go, `@media` options are applied.
+priv fn read_at_rules(nodes: Vec<tailwind.Node>, mut r: Read, top: bool, reference: bool) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Rule { selector, nodes: children } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: read_at_rules(children, mut r, false, reference)? }),
+            .Context { source, nodes: children } => {
+                let inner = read_at_rules(children, mut r, top, reference || source == tailwind.reference_source())?
+                out.push(tailwind.Node.Context { source: source.clone(), nodes: inner })
+            },
+            .AtRule { name, params, nodes: children } => {
+                match name {
+                    "@tailwind" => {
+                        if params == "utilities" || params.starts_with("utilities") {
+                            if r.has_utilities || reference { continue }
+                            r.has_utilities = true
+                            r.features = true
+                            out.push(tailwind.at_rule("@tailwind", "utilities", []))
+                            continue
+                        }
+                        out.push(n.clone())
+                    },
+                    "@utility" => {
+                        if !top { fail tailwind.BadCss { reason: "`@utility` cannot be nested." } }
+                        if children.is_empty() { fail tailwind.BadCss { reason: "`@utility ${params}` is empty. Utilities should include at least one property." } }
+                        // it stays until `@apply` in it is replaced
+                        out.push(n.clone())
+                    },
+                    "@source" => {
+                        if !children.is_empty() { fail tailwind.BadCss { reason: "`@source` cannot have a body." } }
+                        if !top { fail tailwind.BadCss { reason: "`@source` cannot be nested." } }
+                        read_source(params, mut r)?
+                    },
+                    "@variant" => {
+                        // a top-level `@variant` without a body, or with `@slot`, is a `@custom-variant`
+                        if top && (children.is_empty() || has_slot(children)) {
+                            r.custom_variants.push(tailwind.at_rule("@custom-variant", params, children.clone()))
+                            continue
+                        }
+                        out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: read_at_rules(children, mut r, false, reference)? })
+                    },
+                    "@custom-variant" => {
+                        if !top { fail tailwind.BadCss { reason: "`@custom-variant` cannot be nested." } }
+                        r.custom_variants.push(n.clone())
+                    },
+                    "@media" => {
+                        let unknown: Vec<str> = []
+                        let kids = children.clone()
+                        let params_list = tailwind.segment(params, ' ')
+                        for p in params_list {
+                            if p.starts_with("source(") { continue }
+                            if p.starts_with("theme(") {
+                                let options = p[6..p.len() - 1].clone()
+                                if options.contains("reference") {
+                                    for k in kids { if !(k is .AtRule { .. } || k is .Context { .. }) { fail tailwind.BadCss { reason: "Files imported with `@import \"…\" theme(reference)` must only contain `@theme` blocks.\nUse `@reference \"…\";` instead." } } }
+                                }
+                                kids = add_theme_params(kids, options)
+                                continue
+                            }
+                            if p.starts_with("prefix(") { fail tailwind.BadCss { reason: "A theme `prefix(…)` isn't supported yet" } }
+                            if p == "important" { r.important = true; continue }
+                            if p == "reference" { kids = [tailwind.Node.Context { source: tailwind.reference_source(), nodes: kids }]; continue }
+                            unknown.push(p.clone())
+                        }
+                        if !unknown.is_empty() {
+                            out.push(tailwind.Node.AtRule { name: name.clone(), params: std.text.join(unknown, " "), nodes: read_at_rules(kids, mut r, false, reference)? })
+                        } else if !params_list.is_empty() {
+                            for k in read_at_rules(kids, mut r, top, reference)? { out.push(k.clone()) }
+                        } else {
+                            out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: read_at_rules(kids, mut r, false, reference)? })
+                        }
+                    },
+                    "@theme" => {
+                        r.features = true
+                        let options = theme_options(params)?
+                        if reference { options.reference = true }
+                        for child in children {
+                            match child {
+                                .Decl { property, value, .. } => {
+                                    if !property.starts_with("--") { fail tailwind.BadCss { reason: theme_error(name, params, child) } }
+                                    r.theme.add(tailwind.unescape(property), value, options)?
+                                },
+                                .AtRule { name: n2, .. } => {
+                                    if n2 != "@keyframes" { fail tailwind.BadCss { reason: theme_error(name, params, child) } }
+                                    r.theme.keyframes.push(child.clone())
+                                },
+                                .Comment { .. } => {},
+                                _ => fail tailwind.BadCss { reason: theme_error(name, params, child) },
+                            }
+                        }
+                        if r.first_theme {
+                            r.first_theme = false
+                            out.push(tailwind.Node.Rule { selector: ":root, :host", nodes: [tailwind.theme_slot()] })
+                        }
+                    },
+                    "@plugin" | "@config" => fail tailwind.BadCss { reason: "`${name}` loads JavaScript, which isn't supported" },
+                    _ => out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: read_at_rules(children, mut r, false, reference)? }),
+                }
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// What Tailwind says of a `@theme` holding `child`, which it can't: the block, `child` marked.
+priv fn theme_error(name: str, params: str, child: tailwind.Node) -> str {
+    let lines = tailwind.to_css([tailwind.at_rule(name, params, [child.clone()])]).split("\n")
+    let marked: Vec<str> = []
+    for i in 0..lines.len() {
+        let mark = if i == 0 || i + 2 >= lines.len() { " " } else { ">" }
+        marked.push("${mark} ${lines[i]}")
+    }
+    "`@theme` blocks must only contain custom properties or `@keyframes`.\n\n${std.text.join(marked, "\n")}"
+}
+
+priv fn has_slot(nodes: Vec<tailwind.Node>) -> bool {
+    for n in nodes {
+        match n {
+            .AtRule { name, nodes: c, .. } => { if name == "@slot" || has_slot(c) { return true } },
+            .Rule { nodes: c, .. } => { if has_slot(c) { return true } },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// `nodes` with ` options` added to the params of each `@theme` in them.
+priv fn add_theme_params(nodes: Vec<tailwind.Node>, options: str) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@theme" { out.push(tailwind.Node.AtRule { name: name.clone(), params: "${params} ${options}", nodes: c.clone() }) } else { out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: add_theme_params(c, options) }) }
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: add_theme_params(c, options) }),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: add_theme_params(c, options) }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// `@source`: `inline(…)` classes always built (or never, with `not`); paths are for scanning
+/// files, which a compiled program doesn't need.
+priv fn read_source(params: str, mut r: Read) fails { tailwind.BadCss } {
+    let path = params.clone()
+    let not = false
+    let inline = false
+    if path.starts_with("not ") { not = true; path = path[4..path.len()].clone() }
+    if path.starts_with("inline(") && path.ends_with(")") { inline = true; path = path[7..path.len() - 1].trim() }
+    let quoted = path.len() >= 2 && ((path.starts_with("\"") && path.ends_with("\"")) || (path.starts_with("'") && path.ends_with("'")))
+    if !quoted { fail tailwind.BadCss { reason: "`@source` paths must be quoted." } }
+    if !inline { return }
+    for source in tailwind.segment(path[1..path.len() - 1], ' ') {
+        for c in tailwind.expand_braces(source)? {
+            if not { r.ignored.push(c.clone()) } else { r.inline.push(c.clone()) }
+        }
+    }
+}
+
+/// `nodes` with each `@import "tailwindcss…"` replaced by what it imports.
+priv fn imports(nodes: Vec<tailwind.Node>, depth: u64, mut features: bool) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    if depth > 100 { fail tailwind.BadCss { reason: "Exceeded maximum recursion depth while resolving imports" } }
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: children } => {
+                if name == "@import" || name == "@reference" {
+                    let .Some(imp) = parse_import(params) else { out.push(n.clone()); continue }
+                    features = true
+                    let media: Option<str> = if name == "@reference" { .Some("reference") } else { imp.media.clone() }
+                    let path = if imp.uri == "tailwindcss" { "index.css" } else if imp.uri.starts_with("tailwindcss/") { imp.uri[12..imp.uri.len()].clone() } else { "" }
+                    let .Some(src) = tailwind.package_stylesheet(path) else { fail tailwind.BadCss { reason: "Can't import `${imp.uri}`: only Tailwind's own stylesheets (`tailwindcss`, `tailwindcss/theme.css`, …) can be imported" } }
+                    let root = imports(tailwind.parse_css(src)?, depth + 1, mut features)?
+                    if imp.layer is .Some(l) { root = [tailwind.at_rule("@layer", l, root)] }
+                    if media is .Some(m) { root = [tailwind.at_rule("@media", m, root)] }
+                    if imp.supports is .Some(s) { root = [tailwind.at_rule("@supports", if s.starts_with("(") { s.clone() } else { "(${s})" }, root)] }
+                    for r in root { out.push(r.clone()) }
+                } else {
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: imports(children, depth, mut features)? })
+                }
+            },
+            .Rule { selector, nodes: children } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: imports(children, depth, mut features)? }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+priv struct Import {
+    uri: str
+    layer: Option<str>
+    media: Option<str>
+    supports: Option<str>
+}
+
+priv fn parse_import(params: str) -> Option<Import> {
+    let nodes = tailwind.parse_value(params)
+    let uri: Option<str> = .None
+    let layer: Option<str> = .None
+    let media: Option<str> = .None
+    let supports: Option<str> = .None
+    for i in 0..nodes.len() {
+        let node = nodes[i].clone()
+        if node is .Separator { .. } { continue }
+        if uri.is_none() {
+            let .Word { value } = node else { return .None }
+            if value.is_empty() || (value.byte(0) != '"' && value.byte(0) != '\'') { return .None }
+            uri = .Some(value[1..value.len() - 1].clone())
+            continue
+        }
+        match node {
+            .Word { value } => {
+                if std.text.ascii_lower_str(value) == "layer" {
+                    if layer.is_some() { return .None }
+                    layer = .Some("")
+                    continue
+                }
+            },
+            .Function { value, nodes: args } => {
+                let lower = std.text.ascii_lower_str(value)
+                if lower == "url" { return .None }
+                if lower == "layer" {
+                    if layer.is_some() { return .None }
+                    layer = .Some(tailwind.value_to_css(args))
+                    continue
+                }
+                if lower == "supports" {
+                    if supports.is_some() { return .None }
+                    supports = .Some(tailwind.value_to_css(args))
+                    continue
+                }
+            },
+            _ => {},
+        }
+        media = .Some(tailwind.value_to_css(nodes.slice(i, nodes.len())))
+        break
+    }
+    let .Some(u) = uri else { return .None }
+    .Some(Import { uri: u, layer, media, supports })
+}
+
+priv fn theme_options(params: str) -> tailwind.ThemeOptions fails { tailwind.BadCss } {
+    let o = tailwind.ThemeOptions {}
+    for word in params.split(" ") {
+        match word.trim() {
+            "" => {},
+            "inline" => o.inline = true,
+            "reference" => o.reference = true,
+            "default" => o.default = true,
+            "static" => o.static_ = true,
+            other => { if other.starts_with("prefix(") && other.ends_with(")") { fail tailwind.BadCss { reason: "A theme `prefix(…)` isn't supported yet" } } },
+        }
+    }
+    o
+}
+
+/// `s` with CSS escapes undone: `\.` is `.`, `\31 ` is `1` (Tailwind's `unescape`).
+pub fn tailwind.unescape(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c != '\\' || i + 1 >= s.len() {
+            out.push(s[i..i + 1])
+            i += 1
+            continue
+        }
+        // up to 6 hex digits, and one whitespace after them
+        let j = i + 1
+        let code: u32 = 0
+        while j < s.len() && j < i + 7 && is_hex(s.byte(j)) { code = code * 16 + hex_value(s.byte(j)); j += 1 }
+        if j > i + 1 {
+            if j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '\t' || s.byte(j) == '\n' || s.byte(j) == '\r' || s.byte(j) == 12u8) { j += 1 }
+            out.push(char_text(code))
+            i = j
+            continue
+        }
+        let next = i + 2
+        while next < s.len() && !s.is_char_boundary(next) { next += 1 }
+        out.push(s[i + 1..next])
+        i = next
+    }
+    out
+}
+
+priv fn is_hex(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn hex_value(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u32() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_u32() + 10 }
+    (c - 'A').to_u32() + 10
+}
+
+/// The UTF-8 text of code point `code`.
+priv fn char_text(code: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    if code < 128 {
+        b.push_byte(code.to_u8())
+    } else if code < 2048 {
+        b.push_byte((192 | (code >> 6)).to_u8()); b.push_byte((128 | (code & 63)).to_u8())
+    } else if code < 65536 {
+        b.push_byte((224 | (code >> 12)).to_u8()); b.push_byte((128 | ((code >> 6) & 63)).to_u8()); b.push_byte((128 | (code & 63)).to_u8())
+    } else {
+        b.push_byte((240 | (code >> 18)).to_u8()); b.push_byte((128 | ((code >> 12) & 63)).to_u8()); b.push_byte((128 | ((code >> 6) & 63)).to_u8()); b.push_byte((128 | (code & 63)).to_u8())
+    }
+    b.to_str() ?? "\u{FFFD}"
+}
+
+// ---- building ----
+
+/// The stylesheet with the CSS of `classes`: those the design system doesn't have make none.
+pub fn tailwind.Compiler.build(c: tailwind.Compiler, classes: Vec<str>) -> str {
+    if c.plain is .Some(css) { return css.clone() }
+    let all = c.inline.clone()
+    for k in classes { if !all.contains(k) && !c.ds.ignored.contains(k) { all.push(k.clone()) } }
+    let (utilities, _) = tailwind.compile_candidates(all, c.ds)
+    let usage = c.usage.clone()
+    tailwind.add_usage(utilities, mut usage)
+    let filled = insert_utilities(c.ast, utilities)
+    let lowered = tailwind.optimize(filled, c.ds.theme, move usage, tailwind.Polyfills {})
+    let header = tailwind.Node.Comment { value: "! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com " }
+    let doc: Vec<tailwind.Node> = [header]
+    for n in lowered { doc.push(n.clone()) }
+    tailwind.to_css(doc)
+}
+
+priv fn fill(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>, theme: tailwind.Theme) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: children } => {
+                out.push(tailwind.Node.AtRule { name: name.clone(), params: tailwind.substitute_at_rule_params(name, params, theme), nodes: fill(children, utilities, theme) })
+            },
+            .Rule { selector, nodes: children } => {
+                if children.len() == 1 && tailwind.is_theme_slot(children[0]) {
+                    let decls: Vec<tailwind.Node> = []
+                    for i in 0..theme.values.len() {
+                        let v = theme.values.values_view()[i]
+                        if v.options.reference { continue }
+                        let key = theme.values.keys_view()[i]
+                        decls.push(tailwind.Node.Decl { property: tailwind.escape_key(key), value: tailwind.substitute_functions(v.value, theme), important: false })
+                    }
+                    decls.push(tailwind.theme_slot())
+                    out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: decls })
+                    continue
+                }
+                out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: fill(children, utilities, theme) })
+            },
+            .Decl { property, value, important } => out.push(tailwind.Node.Decl { property: property.clone(), value: tailwind.substitute_functions(value, theme), important }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+priv fn insert_utilities(nodes: Vec<tailwind.Node>, utilities: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: children } => {
+                if name == "@tailwind" && params == "utilities" {
+                    for u in utilities { out.push(u.clone()) }
+                    continue
+                }
+                out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: insert_utilities(children, utilities) })
+            },
+            .Rule { selector, nodes: children } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: insert_utilities(children, utilities) }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// A theme key as a custom property: `--spacing-1\.5`.
+pub fn tailwind.escape_key(key: str) -> str {
+    if !key.starts_with("--") { return tailwind.escape(key) }
+    "--${tailwind.escape(key[2..key.len()])}"
+}
+
+/// Each class's CSS alone, or `.None` when it has none: Tailwind's `candidatesToCss`, without
+/// the theme or polyfills.
+pub fn tailwind.Compiler.class_css(c: tailwind.Compiler, class: str) -> Option<str> {
+    let (utilities, invalid) = tailwind.compile_candidates([class.clone()], c.ds)
+    if !invalid.is_empty() { return .None }
+    let usage = tailwind.Usage {}
+    let nodes = tailwind.optimize(utilities, c.ds.theme, move usage, tailwind.Polyfills { at_property: false, color_mix: false })
+    if nodes.is_empty() { return .None }
+    .Some(tailwind.to_css(nodes))
+}

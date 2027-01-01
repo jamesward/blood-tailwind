@@ -1,0 +1,2396 @@
+namespace tailwind
+
+// Tailwind's own `@utility` tests (`utilities.test.ts`'s "custom utilities", `index.test.ts`), each
+// stylesheet's CSS as Tailwind 4.3.5's `build` gives it (before `optimize`), or the error it throws.
+// Tests that also need `@apply` are left to `apply.blood`'s.
+
+/// What the port builds for `classes` with stylesheet `css`, or `(error: …)`.
+priv fn cu_built(css: str, classes: Vec<str>) -> str {
+    match try tailwind.Compiler.new(css) {
+        .Ok(c) => c.build(classes),
+        .Err(tailwind.BadCss { reason }) => "(error: ${reason})",
+    }
+}
+
+/// Whether the port builds `want` for `classes` with `css`; shows both when it doesn't.
+priv fn cu_expect(css: str, classes: Vec<str>, want: str) -> bool {
+    let got = cu_built(css, classes)
+    if got != want { let _ = dbg("--- css:\n${css}\n--- want:\n${want}\n--- got:\n${got}") }
+    got == want
+}
+
+test "css utility: custom static utility" {
+    let classes: Vec<str> = [r#"text-trim"#, r#"lg:text-trim"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @theme reference {
+            --breakpoint-lg: 1024px;
+          }
+
+          @utility text-trim {
+            text-box-trim: both;
+            text-box-edge: cap alphabetic;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .text-trim {
+    text-box-trim: both;
+    text-box-edge: cap alphabetic;
+  }
+  @media (width >= 1024px) {
+    .lg\:text-trim {
+      text-box-trim: both;
+      text-box-edge: cap alphabetic;
+    }
+  }
+}
+"#)
+}
+
+test "css utility: custom static utility emit CSS variables if the utility is used" {
+    let classes: Vec<str> = [r#"foo"#]
+    assert cu_expect(r#"
+      @layer utilities {
+        @tailwind utilities;
+      }
+
+      @theme {
+        --example-foo: 123px;
+      }
+
+      @utility foo {
+        value: var(--example-foo);
+      }
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .foo {
+    value: var(--example-foo);
+  }
+}
+:root, :host {
+  --example-foo: 123px;
+}
+"#)
+}
+
+test "css utility: custom static utility (negative)" {
+    let classes: Vec<str> = [r#"-example"#, r#"lg:-example"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @utility -example {
+            value: -1;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .-example {
+    value: -1;
+  }
+}
+"#)
+}
+
+test "css utility: Multiple static utilities are merged" {
+    let classes: Vec<str> = [r#"really-round"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @utility really-round {
+            --custom-prop: hi;
+            border-radius: 50rem;
+          }
+
+          @utility really-round {
+            border-radius: 30rem;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .really-round {
+    --custom-prop: hi;
+    border-radius: 50rem;
+    border-radius: 30rem;
+  }
+}
+"#)
+}
+
+test "css utility: custom utilities support some special characters" {
+    let classes: Vec<str> = [r#"push-1/2"#, r#"push-50%"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @utility push-1/2 {
+            right: 50%;
+          }
+
+          @utility push-50% {
+            right: 50%;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .push-1\/2 {
+    right: 50%;
+  }
+  .push-50\% {
+    right: 50%;
+  }
+}
+"#)
+}
+
+test "css utility: can override specific versions of a functional utility with a static utility" {
+    let classes: Vec<str> = [r#"text-sm"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @theme reference {
+            --text-sm: 0.875rem;
+            --text-sm--line-height: 1.25rem;
+          }
+
+          @utility text-sm {
+            font-size: var(--text-sm, 0.8755rem);
+            line-height: var(--text-sm--line-height, 1.255rem);
+            text-rendering: optimizeLegibility;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .text-sm {
+    font-size: var(--text-sm, 0.8755rem);
+    line-height: var(--text-sm--line-height, 1.255rem);
+    text-rendering: optimizeLegibility;
+    font-size: var(--text-sm, 0.875rem);
+    line-height: var(--tw-leading, var(--text-sm--line-height, 1.25rem));
+  }
+}
+"#)
+}
+
+test "css utility: can override the default value of a functional utility" {
+    let classes: Vec<str> = [r#"rounded"#, r#"rounded-xl"#, r#"rounded-[33px]"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @theme reference {
+            --radius-xl: 16px;
+          }
+
+          @utility rounded {
+            border-radius: 50rem;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .rounded {
+    border-radius: 50rem;
+  }
+  .rounded-\[33px\] {
+    border-radius: 33px;
+  }
+  .rounded-xl {
+    border-radius: var(--radius-xl, 16px);
+  }
+}
+"#)
+}
+
+test "css utility: custom utilities are sorted by used properties" {
+    let classes: Vec<str> = [r#"top-[100px]"#, r#"push-left"#, r#"right-[100px]"#, r#"bottom-[100px]"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @utility push-left {
+            right: 100%;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .top-\[100px\] {
+    top: 100px;
+  }
+  .push-left {
+    right: 100%;
+  }
+  .right-\[100px\] {
+    right: 100px;
+  }
+  .bottom-\[100px\] {
+    bottom: 100px;
+  }
+}
+"#)
+}
+
+test "css utility: functional utilities require a `--value(…)`" {
+    let classes: Vec<str> = [r#"example"#, r#"example-foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: 4;
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utilities must resolve at least one `--value(…)`" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-2"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1 {
+  --resolved-value: 1;
+}
+.example-2 {
+  --resolved-value: 2;
+}
+"#)
+}
+
+test "css utility: functional utilities must resolve at least one `--value(…)` (2)" {
+    let classes: Vec<str> = [r#"example"#, r#"example-foo"#, r#"example-2.5"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving values from `@theme`" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-2"#, r#"example-4"#, r#"example-a"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-1: 1;
+          --example-2: 2;
+          --example-4: 4;
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1 {
+  --resolved-value: var(--example-1, 1);
+}
+.example-2 {
+  --resolved-value: var(--example-2, 2);
+}
+.example-4 {
+  --resolved-value: var(--example-4, 4);
+}
+.example-a {
+  --resolved-value: var(--example-a, 8);
+}
+"#)
+}
+
+test "css utility: resolving values from `@theme` (2)" {
+    let classes: Vec<str> = [r#"example-3"#, r#"example-gitlab"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-1: 1;
+          --example-2: 2;
+          --example-4: 4;
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utility with double-dash separator" {
+    let classes: Vec<str> = [r#"border--0"#, r#"border--1"#, r#"border--2"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --color-border-0: #e5e7eb;
+          --color-border-1: #d1d5db;
+          --color-border-2: #9ca3af;
+        }
+
+        @utility border--* {
+          border-color: --value(--color-border-*, [color]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.border--0 {
+  border-color: var(--color-border-0, #e5e7eb);
+}
+.border--1 {
+  border-color: var(--color-border-1, #d1d5db);
+}
+.border--2 {
+  border-color: var(--color-border-2, #9ca3af);
+}
+"#)
+}
+
+test "css utility: functional utility with double-dash separator (2)" {
+    let classes: Vec<str> = [r#"border--3"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --color-border-0: #e5e7eb;
+          --color-border-1: #d1d5db;
+          --color-border-2: #9ca3af;
+        }
+
+        @utility border--* {
+          border-color: --value(--color-border-*, [color]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving values from `@theme`, with `--example-*` syntax" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-2"#, r#"example-4"#, r#"example-a"#]
+    assert cu_expect(r#"
+          @theme reference {
+            --example-1: 1;
+            --example-2: 2;
+            --example-4: 4;
+            --example-a: 8;
+          }
+
+          @utility example-* {
+            --resolved-value: --value(--example-*);
+          }
+
+          @tailwind utilities;
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1 {
+  --resolved-value: var(--example-1, 1);
+}
+.example-2 {
+  --resolved-value: var(--example-2, 2);
+}
+.example-4 {
+  --resolved-value: var(--example-4, 4);
+}
+.example-a {
+  --resolved-value: var(--example-a, 8);
+}
+"#)
+}
+
+test "css utility: resolving values from `@theme`, with `--example-*` syntax (2)" {
+    let classes: Vec<str> = [r#"example-3"#, r#"example-gitlab"#]
+    assert cu_expect(r#"
+          @theme reference {
+            --example-1: 1;
+            --example-2: 2;
+            --example-4: 4;
+            --example-a: 8;
+          }
+
+          @utility example-* {
+            --resolved-value: --value(--example-*);
+          }
+
+          @tailwind utilities;
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving values from `@theme`, with `--example-\\\\*` syntax (prettier friendly)" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-2"#, r#"example-4"#, r#"example-a"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-1: 1;
+          --example-2: 2;
+          --example-4: 4;
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example-\*);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1 {
+  --resolved-value: var(--example-1, 1);
+}
+.example-2 {
+  --resolved-value: var(--example-2, 2);
+}
+.example-4 {
+  --resolved-value: var(--example-4, 4);
+}
+.example-a {
+  --resolved-value: var(--example-a, 8);
+}
+"#)
+}
+
+test "css utility: resolving values from `@theme`, with `--example-\\\\*` syntax (prettier friendly) (2)" {
+    let classes: Vec<str> = [r#"example-3"#, r#"example-gitlab"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-1: 1;
+          --example-2: 2;
+          --example-4: 4;
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example-\*);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving bare values" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-76"#, r#"example-971"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1 {
+  --resolved-value: 1;
+}
+.example-76 {
+  --resolved-value: 76;
+}
+.example-971 {
+  --resolved-value: 971;
+}
+"#)
+}
+
+test "css utility: resolving bare values (2)" {
+    let classes: Vec<str> = [r#"example-foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: bare values with unsupported data types should result in a warning" {
+    let classes: Vec<str> = [r#"paint-#0088cc"#, r#"paint-red"#]
+    assert cu_expect(r#"
+        @utility paint-* {
+          paint: --value([color], color);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: repeated unsupported data type underlines each occurrence" {
+    let classes: Vec<str> = [r#"paint-red"#]
+    assert cu_expect(r#"
+        @utility paint-* {
+          paint: --value(color, [color], color);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolve literal values" {
+    let classes: Vec<str> = [r#"example-revert"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value('revert');
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-revert {
+  --resolved-value: revert;
+}
+"#)
+}
+
+test "css utility: resolve literal values (2)" {
+    let classes: Vec<str> = [r#"example-initial"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value('revert');
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving bare values with constraints for integer, percentage, and ratio" {
+    let classes: Vec<str> = [r#"example-1"#, r#"example-0.5"#, r#"example-20%"#, r#"example-2/3"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --value-as-number: --value(number);
+          --value-as-percentage: --value(percentage);
+          --value-as-ratio: --value(ratio);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-0\.5 {
+  --value-as-number: 0.5;
+}
+.example-1 {
+  --value-as-number: 1;
+}
+.example-2\/3 {
+  --value-as-ratio: 2 / 3;
+}
+.example-20\% {
+  --value-as-percentage: 20%;
+}
+"#)
+}
+
+test "css utility: resolving bare values with constraints for integer, percentage, and ratio (2)" {
+    let classes: Vec<str> = [r#"example-1.23"#, r#"example-12.34%"#, r#"example-1.2/3"#, r#"example-1/2.3"#, r#"example-1.2/3.4"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --value-as-number: --value(number);
+          --value-as-percentage: --value(percentage);
+          --value-as-ratio: --value(ratio);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving unsupported bare values" {
+    let classes: Vec<str> = [r#"example-#0088cc"#, r#"example-foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(color);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving arbitrary values" {
+    let classes: Vec<str> = [r#"example-[1]"#, r#"example-[76]"#, r#"example-[971]"#, r#"example-[integer:var(--my-value)]"#, r#"example-(integer:my-value)"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value([integer]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-\[1\] {
+  --resolved-value: 1;
+}
+.example-\[76\] {
+  --resolved-value: 76;
+}
+.example-\[971\] {
+  --resolved-value: 971;
+}
+.example-\[integer\:var\(--my-value\)\] {
+  --resolved-value: var(--my-value);
+}
+"#)
+}
+
+test "css utility: resolving arbitrary values (2)" {
+    let classes: Vec<str> = [r#"example-[#0088cc]"#, r#"example-[1px]"#, r#"example-[var(--my-value)]"#, r#"example-(--my-value)"#, r#"example-[color:var(--my-value)]"#, r#"example-(color:--my-value)"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value([integer]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolving any arbitrary values" {
+    let classes: Vec<str> = [r#"example-[1]"#, r#"example-[76]"#, r#"example-[971]"#, r#"example-[var(--my-value)]"#, r#"example-(--my-value)"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value([*]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-\(--my-value\) {
+  --resolved-value: var(--my-value);
+}
+.example-\[1\] {
+  --resolved-value: 1;
+}
+.example-\[76\] {
+  --resolved-value: 76;
+}
+.example-\[971\] {
+  --resolved-value: 971;
+}
+.example-\[var\(--my-value\)\] {
+  --resolved-value: var(--my-value);
+}
+"#)
+}
+
+test "css utility: resolving any arbitrary values (without space)" {
+    let classes: Vec<str> = [r#"example-[1]"#, r#"example-[76]"#, r#"example-[971]"#, r#"example-[var(--my-value)]"#, r#"example-(--my-value)"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value([*]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-\(--my-value\) {
+  --resolved-value: var(--my-value);
+}
+.example-\[1\] {
+  --resolved-value: 1;
+}
+.example-\[76\] {
+  --resolved-value: 76;
+}
+.example-\[971\] {
+  --resolved-value: 971;
+}
+.example-\[var\(--my-value\)\] {
+  --resolved-value: var(--my-value);
+}
+"#)
+}
+
+test "css utility: resolving any arbitrary values (with escaped `*`)" {
+    let classes: Vec<str> = [r#"example-[1]"#, r#"example-[76]"#, r#"example-[971]"#, r#"example-[var(--my-value)]"#, r#"example-(--my-value)"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value([\*]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-\(--my-value\) {
+  --resolved-value: var(--my-value);
+}
+.example-\[1\] {
+  --resolved-value: 1;
+}
+.example-\[76\] {
+  --resolved-value: 76;
+}
+.example-\[971\] {
+  --resolved-value: 971;
+}
+.example-\[var\(--my-value\)\] {
+  --resolved-value: var(--my-value);
+}
+"#)
+}
+
+test "css utility: resolving theme, bare and arbitrary values all at once" {
+    let classes: Vec<str> = [r#"example-a"#, r#"example-76"#, r#"example-[123]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value([integer]);
+          --resolved-value: --value(integer);
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-76 {
+  --resolved-value: 76;
+}
+.example-\[123\] {
+  --resolved-value: 123;
+}
+.example-a {
+  --resolved-value: var(--example-a, 8);
+}
+"#)
+}
+
+test "css utility: resolving theme, bare and arbitrary values all at once (2)" {
+    let classes: Vec<str> = [r#"example-[#0088cc]"#, r#"example-[1px]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-a: 8;
+        }
+
+        @utility example-* {
+          --resolved-value: --value([integer]);
+          --resolved-value: --value(integer);
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: in combination with calc to produce different data types of values" {
+    let classes: Vec<str> = [r#"example-full"#, r#"example-12"#, r#"example-[20%]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: --value([percentage]);
+          --resolved-value: calc(--value(integer) * 1%);
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-12 {
+  --resolved-value: calc(12 * 1%);
+}
+.example-\[20\%\] {
+  --resolved-value: 20%;
+}
+.example-full {
+  --resolved-value: var(--example-full, 100%);
+}
+"#)
+}
+
+test "css utility: in combination with calc to produce different data types of values (2)" {
+    let classes: Vec<str> = [r#"example-half"#, r#"example-[#0088cc]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: --value([percentage]);
+          --resolved-value: calc(--value(integer) * 1%);
+          --resolved-value: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: shorthand if resulting values are of the same type" {
+    let classes: Vec<str> = [r#"example-37"#, r#"example-[50%]"#, r#"example-full"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: calc(--value(integer) * 1%);
+          --resolved-value: --value(--example, [percentage]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-37 {
+  --resolved-value: calc(37 * 1%);
+}
+.example-\[50\%\] {
+  --resolved-value: 50%;
+}
+.example-full {
+  --resolved-value: var(--example-full, 100%);
+}
+"#)
+}
+
+test "css utility: shorthand if resulting values are of the same type (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-[13px]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: calc(--value(integer) * 1%);
+          --resolved-value: --value(--example, [percentage]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: negative values" {
+    let classes: Vec<str> = [r#"example-full"#, r#"-example-full"#, r#"example-[10px]"#, r#"-example-[10px]"#, r#"example-[20%]"#, r#"-example-[20%]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example, [percentage], [length]);
+        }
+
+        @utility -example-* {
+          --resolved-value: calc(--value(--example, [percentage], [length]) * -1);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.-example-\[10px\] {
+  --resolved-value: calc(10px * -1);
+}
+.-example-\[20\%\] {
+  --resolved-value: calc(20% * -1);
+}
+.-example-full {
+  --resolved-value: calc(var(--example-full, 100%) * -1);
+}
+.example-\[10px\] {
+  --resolved-value: 10px;
+}
+.example-\[20\%\] {
+  --resolved-value: 20%;
+}
+.example-full {
+  --resolved-value: var(--example-full, 100%);
+}
+"#)
+}
+
+test "css utility: negative values (2)" {
+    let classes: Vec<str> = [r#"example-10"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-full: 100%;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example, [percentage], [length]);
+        }
+
+        @utility -example-* {
+          --resolved-value: calc(--value(--example, [percentage], [length]) * -1);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: using the same value multiple times" {
+    let classes: Vec<str> = [r#"example-12"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: calc(var(--spacing) * --value(number))
+            calc(var(--spacing) * --value(number));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-12 {
+  --resolved-value: calc(var(--spacing) * 12)
+            calc(var(--spacing) * 12);
+}
+"#)
+}
+
+test "css utility: using `--spacing(…)` shorthand" {
+    let classes: Vec<str> = [r#"example-12"#]
+    assert cu_expect(r#"
+        @theme {
+          --spacing: 4px;
+        }
+
+        @utility example-* {
+          margin: --spacing(--value(number));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --spacing: 4px;
+}
+.example-12 {
+  margin: calc(var(--spacing) * 12);
+}
+"#)
+}
+
+test "css utility: using `--spacing(…)` shorthand (inline theme)" {
+    let classes: Vec<str> = [r#"example-12"#]
+    assert cu_expect(r#"
+        @theme inline reference {
+          --spacing: 4px;
+        }
+
+        @utility example-* {
+          margin: --spacing(--value(number));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-12 {
+  margin: calc(4px * 12);
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--value(…)`" {
+    let classes: Vec<str> = [r#"example"#, r#"example-123"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(4));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example {
+  --resolved-value: 4;
+}
+.example-123 {
+  --resolved-value: 123;
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--value(…)` (2)" {
+    let classes: Vec<str> = [r#"example-foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(4));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in complex expressions" {
+    let classes: Vec<str> = [r#"example"#, r#"example-123"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: calc(--value(integer, --default(4)) * 2);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example {
+  --resolved-value: calc(4 * 2);
+}
+.example-123 {
+  --resolved-value: calc(123 * 2);
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in complex expressions (2)" {
+    let classes: Vec<str> = [r#"example-foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: calc(--value(integer, --default(4)) * 2);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` with `--modifier(…)`" {
+    let classes: Vec<str> = [r#"example"#, r#"example/25"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(4));
+          --resolved-modifier: --modifier(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example\/25 {
+  --resolved-value: 4;
+  --resolved-modifier: 25;
+}
+.example {
+  --resolved-value: 4;
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` with `--modifier(…)` (2)" {
+    let classes: Vec<str> = [r#"example/foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(4));
+          --resolved-modifier: --modifier(integer);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--modifier(…)`" {
+    let classes: Vec<str> = [r#"example-123"#, r#"example-123/25"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+          --resolved-modifier: --modifier(integer, --default(1));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-123 {
+  --resolved-value: 123;
+  --resolved-modifier: 1;
+}
+.example-123\/25 {
+  --resolved-value: 123;
+  --resolved-modifier: 25;
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--modifier(…)` (2)" {
+    let classes: Vec<str> = [r#"example-123/foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer);
+          --resolved-modifier: --modifier(integer, --default(1));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--value(…)` and `--modifier(…)`" {
+    let classes: Vec<str> = [r#"example"#, r#"example/1"#, r#"example-1"#, r#"example-1/1"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(12));
+          --resolved-modifier: --modifier(integer, --default(34));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example {
+  --resolved-value: 12;
+  --resolved-modifier: 34;
+}
+.example-1 {
+  --resolved-value: 1;
+  --resolved-modifier: 34;
+}
+.example-1\/1 {
+  --resolved-value: 1;
+  --resolved-modifier: 1;
+}
+.example\/1 {
+  --resolved-value: 12;
+  --resolved-modifier: 1;
+}
+"#)
+}
+
+test "css utility: functional utilities can use `--default(…)` in `--value(…)` and `--modifier(…)` (2)" {
+    let classes: Vec<str> = [r#"example-123/foo"#]
+    assert cu_expect(r#"
+        @utility example-* {
+          --resolved-value: --value(integer, --default(12));
+          --resolved-modifier: --modifier(integer, --default(34));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: the value of `--default(…)` is emitted as-is" {
+    let classes: Vec<str> = [r#"trim-trim-both"#, r#"trim-trim-both/cap"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-box-trim-trim-both: trim-both;
+          --text-box-edge-cap: cap alphabetic;
+        }
+
+        @utility trim-* {
+          text-box: --value(--text-box-trim-*)
+            --modifier(--text-box-edge-*, --default(box alphabetic));
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.trim-trim-both {
+  text-box: var(--text-box-trim-trim-both, trim-both) box alphabetic;
+}
+.trim-trim-both\/cap {
+  text-box: var(--text-box-trim-trim-both, trim-both) var(--text-box-edge-cap, cap alphabetic);
+}
+"#)
+}
+
+test "css utility: modifiers" {
+    let classes: Vec<str> = [r#"example-sm"#, r#"example-sm/7"#, r#"example-[12px]"#, r#"example-[12px]/[16px]"#, r#"example-sm/literal"#, r#"example-sm/literal-2"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --value-sm: 14px;
+          --modifier-7: 28px;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--value, [length]);
+          --resolved-modifier: --modifier(--modifier, [length]);
+          --resolved-modifier-with-calc: calc(--modifier(--modifier, [length]) * 2);
+          --resolved-modifier-literals: --modifier('literal', 'literal-2');
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-\[12px\]\/\[16px\] {
+  --resolved-value: 12px;
+  --resolved-modifier: 16px;
+  --resolved-modifier-with-calc: calc(16px * 2);
+}
+.example-sm\/7 {
+  --resolved-value: var(--value-sm, 14px);
+  --resolved-modifier: var(--modifier-7, 28px);
+  --resolved-modifier-with-calc: calc(var(--modifier-7, 28px) * 2);
+}
+.example-sm\/literal {
+  --resolved-value: var(--value-sm, 14px);
+  --resolved-modifier-literals: literal;
+}
+.example-sm\/literal-2 {
+  --resolved-value: var(--value-sm, 14px);
+  --resolved-modifier-literals: literal-2;
+}
+.example-\[12px\] {
+  --resolved-value: 12px;
+}
+.example-sm {
+  --resolved-value: var(--value-sm, 14px);
+}
+"#)
+}
+
+test "css utility: modifiers (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-foo/[12px]"#, r#"example-foo/12"#, r#"example-sm/unknown-literal"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --value-sm: 14px;
+          --modifier-7: 28px;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--value, [length]);
+          --resolved-modifier: --modifier(--modifier, [length]);
+          --resolved-modifier-with-calc: calc(--modifier(--modifier, [length]) * 2);
+          --resolved-modifier-literals: --modifier('literal', 'literal-2');
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: fractions" {
+    let classes: Vec<str> = [r#"example-video"#, r#"example-1/1"#, r#"example-[7/9]"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-video: 16 / 9;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example, ratio, [ratio]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-1\/1 {
+  --resolved-value: 1 / 1;
+}
+.example-\[7\/9\] {
+  --resolved-value: 7/9;
+}
+.example-video {
+  --resolved-value: var(--example-video, 16 / 9);
+}
+"#)
+}
+
+test "css utility: fractions (2)" {
+    let classes: Vec<str> = [r#"example-foo"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --example-video: 16 / 9;
+        }
+
+        @utility example-* {
+          --resolved-value: --value(--example, ratio, [ratio]);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--text- * --line-height)" {
+    let classes: Vec<str> = [r#"example-xs"#, r#"example-xs/6"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-* --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs\/6 {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+  line-height: 6;
+}
+.example-xs {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+}
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--text- * --line-height) (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-xs/foo"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-* --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--text-\\\\* --line-height)" {
+    let classes: Vec<str> = [r#"example-xs"#, r#"example-xs/6"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-\* --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs\/6 {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+  line-height: 6;
+}
+.example-xs {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+}
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--text-\\\\* --line-height) (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-xs/foo"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-\* --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--value(--text --line-height))" {
+    let classes: Vec<str> = [r#"example-xs"#, r#"example-xs/6"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs\/6 {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+  line-height: 6;
+}
+.example-xs {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+}
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--value(--text --line-height)) (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-xs/foo"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text --line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--value(--text-*--line-height))" {
+    let classes: Vec<str> = [r#"example-xs"#, r#"example-xs/6"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-*--line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs\/6 {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+  line-height: 6;
+}
+.example-xs {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+}
+"#)
+}
+
+test "css utility: resolve theme values with sub-namespace (--value(--text-*--line-height)) (2)" {
+    let classes: Vec<str> = [r#"example-foo"#, r#"example-xs/foo"#]
+    assert cu_expect(r#"
+        @theme reference {
+          --text-xs: 0.75rem;
+          --text-xs--line-height: calc(1 / 0.75);
+        }
+
+        @utility example-* {
+          font-size: --value(--text);
+          line-height: --value(--text-*--line-height);
+          line-height: --modifier(number);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+"#)
+}
+
+test "css utility: variables used in `@utility` will not be emitted if the utility is not used" {
+    let classes: Vec<str> = [r#"flex"#]
+    assert cu_expect(r#"
+        @theme {
+          --example-foo: red;
+          --color-red-500: #f00;
+        }
+
+        @utility example-* {
+          color: var(--color-red-500);
+          background-color: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.flex {
+  display: flex;
+}
+"#)
+}
+
+test "css utility: variables used in `@utility` will be emitted if the utility is used" {
+    let classes: Vec<str> = [r#"example-foo"#]
+    assert cu_expect(r#"
+        @theme {
+          --example-foo: red;
+          --color-red-500: #f00;
+        }
+
+        @utility example-* {
+          color: var(--color-red-500);
+          background-color: --value(--example);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --example-foo: red;
+  --color-red-500: #f00;
+}
+.example-foo {
+  color: var(--color-red-500);
+  background-color: var(--example-foo);
+}
+"#)
+}
+
+test "css utility: declaration nodes are only replaced/removed once" {
+    let classes: Vec<str> = [r#"mask-r-20%"#]
+    assert cu_expect(r#"
+        @utility mask-r-* {
+          --mask-right: linear-gradient(to left, transparent, black --value(percentage));
+          --mask-right: linear-gradient(
+            to left,
+            transparent calc(var(--spacing) * --modifier(integer)),
+            black calc(var(--spacing) * --value(integer))
+          );
+          mask-image: var(--mask-linear), var(--mask-radial), var(--mask-conic);
+        }
+
+        @tailwind utilities;
+      "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.mask-r-20\% {
+  --mask-right: linear-gradient(to left, transparent, black 20%);
+  mask-image: var(--mask-linear), var(--mask-radial), var(--mask-conic);
+}
+"#)
+}
+
+test "css utility: resolve value based on `@theme`" {
+    let classes: Vec<str> = [r#"example-a"#]
+    assert cu_expect(r#"
+      @theme {
+        --example-a: 8;
+      }
+
+      @utility example-* {
+        --resolved-value: --value(--example);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --example-a: 8;
+}
+.example-a {
+  --resolved-value: var(--example-a);
+}
+"#)
+}
+
+test "css utility: resolve value based on `@theme reference`" {
+    let classes: Vec<str> = [r#"example-a"#]
+    assert cu_expect(r#"
+      @theme reference {
+        --example-a: 8;
+      }
+
+      @utility example-* {
+        --resolved-value: --value(--example);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-a {
+  --resolved-value: var(--example-a, 8);
+}
+"#)
+}
+
+test "css utility: resolve value based on `@theme inline`" {
+    let classes: Vec<str> = [r#"example-a"#]
+    assert cu_expect(r#"
+      @theme inline {
+        --example-a: 8;
+      }
+
+      @utility example-* {
+        --resolved-value: --value(--example);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-a {
+  --resolved-value: 8;
+}
+"#)
+}
+
+test "css utility: resolve value based on `@theme inline reference`" {
+    let classes: Vec<str> = [r#"example-a"#]
+    assert cu_expect(r#"
+      @theme inline reference {
+        --example-a: 8;
+      }
+
+      @utility example-* {
+        --resolved-value: --value(--example);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-a {
+  --resolved-value: 8;
+}
+"#)
+}
+
+test "css utility: sub namespaces can live in different @theme blocks (1)" {
+    let classes: Vec<str> = [r#"example-xs"#]
+    assert cu_expect(r#"
+      @theme reference {
+        --text-xs: 0.75rem;
+      }
+
+      @theme inline reference {
+        --text-xs--line-height: calc(1 / 0.75);
+      }
+
+      @utility example-* {
+        font-size: --value(--text);
+        line-height: --value(--text-*--line-height);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: calc(1 / 0.75);
+}
+"#)
+}
+
+test "css utility: sub namespaces can live in different @theme blocks (2)" {
+    let classes: Vec<str> = [r#"example-xs"#]
+    assert cu_expect(r#"
+      @theme inline reference {
+        --text-xs: 0.75rem;
+      }
+
+      @theme reference {
+        --text-xs--line-height: calc(1 / 0.75);
+      }
+
+      @utility example-* {
+        font-size: --value(--text);
+        line-height: --value(--text-*--line-height);
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.example-xs {
+  font-size: 0.75rem;
+  line-height: var(--text-xs--line-height, calc(1 / 0.75));
+}
+"#)
+}
+
+test "css utility: multiple @utility definitions with the same name but different value types" {
+    let classes: Vec<str> = [r#"foo-red-500"#, r#"foo-123"#]
+    assert cu_expect(r#"
+      @theme {
+        --color-red-500: #ef4444;
+        --spacing: 0.25rem;
+      }
+
+      @utility foo-* {
+        color: --value(--color-*);
+      }
+
+      @utility foo-* {
+        font-size: --spacing(--value(number));
+      }
+
+      @tailwind utilities;
+    "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --color-red-500: #ef4444;
+  --spacing: 0.25rem;
+}
+.foo-123 {
+  font-size: calc(var(--spacing) * 123);
+}
+.foo-red-500 {
+  color: var(--color-red-500);
+}
+"#)
+}
+
+test "css utility: should not take undefined values into account when sorting" {
+    let classes: Vec<str> = [r#"fancy-text"#, r#"text-sm"#]
+    assert cu_expect(r#"
+          @theme {
+            --text-sm: 0.875rem;
+            --text-sm--line-height: calc(1.25 / 0.875);
+          }
+          @tailwind utilities;
+          @utility fancy-text {
+            font-size: var(--text-4xl);
+            line-height: var(--text-4xl--line-height);
+            font-weight: var(--font-weight-bold);
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --text-sm: 0.875rem;
+  --text-sm--line-height: calc(1.25 / 0.875);
+}
+.fancy-text {
+  font-size: var(--text-4xl);
+  line-height: var(--text-4xl--line-height);
+  font-weight: var(--font-weight-bold);
+}
+.text-sm {
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+"#)
+}
+
+test "css utility: only emits theme variables that are used outside of being defined by another variable" {
+    let classes: Vec<str> = [r#"get-var-b"#, r#"get-var-two"#]
+    assert cu_expect(r#"
+          @theme {
+            --var-a: var(--var-b);
+            --var-b: var(--var-c);
+            --var-c: var(--var-d);
+            --var-d: red;
+
+            --var-four: green;
+            --var-three: var(--var-four);
+            --var-two: var(--var-three);
+            --var-one: var(--var-two);
+
+            --var-eins: var(--var-zwei);
+            --var-zwei: var(--var-drei);
+            --var-drei: var(--var-vier);
+            --var-vier: blue;
+          }
+
+          @utility get-var-* {
+            color: --value(--var-\*);
+          }
+          @tailwind utilities;
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+:root, :host {
+  --var-b: var(--var-c);
+  --var-c: var(--var-d);
+  --var-d: red;
+  --var-four: green;
+  --var-three: var(--var-four);
+  --var-two: var(--var-three);
+}
+.get-var-b {
+  color: var(--var-b);
+}
+.get-var-two {
+  color: var(--var-two);
+}
+"#)
+}
+
+test "css utility: @utility can handle escape sequences correctly" {
+    let classes: Vec<str> = [r#"push-1/2"#, r#"push-50%"#]
+    assert cu_expect(r#"
+          @layer utilities {
+            @tailwind utilities;
+          }
+
+          @utility push-1\/2 {
+            right: 50%;
+          }
+
+          @utility push-50\% {
+            right: 50%;
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .push-1\/2 {
+    right: 50%;
+  }
+  .push-50\% {
+    right: 50%;
+  }
+}
+"#)
+}
+
+test "css utility: @utility name cannot contain multiple `/` characters" {
+    let classes: Vec<str> = [r#"ui/button"#]
+    assert cu_expect(r#"
+          @utility ui/button {
+            display: inline-flex;
+            background: blue;
+          }
+          @tailwind utilities;
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.ui\/button {
+  display: inline-flex;
+  background: blue;
+}
+"#)
+}
+
+test "css utility: does not apply optimizations when already inside a @supports (color: color-mix... block" {
+    let classes: Vec<str> = [r#"mixed"#]
+    assert cu_expect(r#"
+          @tailwind utilities;
+          @utility mixed {
+            @supports (color: color-mix(in lab, red, red)) {
+              background: color-mix(in oklab, var(--color-1), var(--color-2) 0%);
+            }
+          }
+        "#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@supports (color: color-mix(in lab, red, red)) {
+  .mixed {
+    background: color-mix(in oklab, var(--color-1), var(--color-2) 0%);
+  }
+}
+"#)
+}
+
+test "css utility: custom utilities must use a valid name definitions (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility push-| {
+          right: 100%;
+        }
+      "#, classes, r#"(error: `@utility push-|` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: custom utilities must use a valid name definitions (error 2)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility ~push {
+          right: 100%;
+        }
+      "#, classes, r#"(error: `@utility ~push` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: custom utilities must use a valid name definitions (error 3)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility @push {
+          right: 100%;
+        }
+      "#, classes, r#"(error: `@utility @push` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: @utility must be top-level and cannot be nested (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        .foo {
+          @utility foo {
+            color: red;
+          }
+        }
+      "#, classes, r#"(error: `@utility` cannot be nested.)"#)
+}
+
+test "css utility: @utility must include a body (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility foo {
+        }
+      "#, classes, r#"(error: `@utility foo` is empty. Utilities should include at least one property.)"#)
+}
+
+test "css utility: @utility cannot contain any special characters (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility 💨 {
+          color: red;
+        }
+      "#, classes, r#"(error: `@utility 💨` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: A functional @utility must end in -* (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility foo* {
+          color: red;
+        }
+      "#, classes, r#"(error: `@utility foo*` defines an invalid utility name. A functional utility must end in `-*`.)"#)
+}
+
+test "css utility: Only the last part of a functional @utility can be dynamic (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility my-*-utility {
+          color: red;
+        }
+      "#, classes, r#"(error: `@utility my-*-utility` defines an invalid utility name. The dynamic portion marked by `-*` must appear once at the end.)"#)
+}
+
+test "css utility: @utility name cannot contain multiple `/` characters (error 1)" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"
+        @utility ui/button/sm {
+          display: inline-flex;
+          background: blue;
+          font-size: 12px;
+        }
+      "#, classes, r#"(error: `@utility ui/button/sm` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: extra: spacing normalizations" {
+    let classes: Vec<str> = [r#"sp-4"#, r#"sp-1.5"#, r#"sp-[3px]"#, r#"sp-px"#, r#"sp-[var(--x)]"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility sp-* { margin: --spacing(--value(--spacing- *, number)); padding: --value([ *]); gap: --value(--spacing); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --spacing: 0.25rem;
+  }
+}
+@layer utilities {
+  .sp-1\.5 {
+    margin: calc(var(--spacing) * 1.5);
+  }
+  .sp-4 {
+    margin: calc(var(--spacing) * 4);
+  }
+  .sp-\[3px\] {
+    padding: 3px;
+  }
+  .sp-\[var\(--x\)\] {
+    padding: var(--x);
+  }
+}
+"#)
+}
+
+test "css utility: extra: arbitrary value hints" {
+    let classes: Vec<str> = [r#"w2-[3px]"#, r#"w2-[50%]"#, r#"w2-[length:var(--x)]"#, r#"w2-[color:var(--x)]"#, r#"w2-(--x)"#, r#"w2-(length:--x)"#, r#"w2-[red]"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility w2-* { width: --value([length], [percentage]); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .w2-\(length\:--x\) {
+    width: var(--x);
+  }
+  .w2-\[3px\] {
+    width: 3px;
+  }
+  .w2-\[50\%\] {
+    width: 50%;
+  }
+  .w2-\[length\:var\(--x\)\] {
+    width: var(--x);
+  }
+}
+"#)
+}
+
+test "css utility: extra: any data type and hints" {
+    let classes: Vec<str> = [r#"any-[red]"#, r#"any-[color:red]"#, r#"any-(--y)"#, r#"any-4"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility any-* { --x: --value([*]); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .any-\(--y\) {
+    --x: var(--y);
+  }
+  .any-\[color\:red\] {
+    --x: red;
+  }
+  .any-\[red\] {
+    --x: red;
+  }
+}
+"#)
+}
+
+test "css utility: extra: arbitrary modifiers" {
+    let classes: Vec<str> = [r#"m2-1/[3px]"#, r#"m2-1/4"#, r#"m2-1/wide"#, r#"m2-1/[red]"#, r#"m2-1/narrow"#, r#"m2-1"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility m2-* { --v: --value(integer); --m: --modifier([length], integer, 'wide'); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .m2-1\/4 {
+    --v: 1;
+    --m: 4;
+  }
+  .m2-1\/\[3px\] {
+    --v: 1;
+    --m: 3px;
+  }
+  .m2-1\/wide {
+    --v: 1;
+    --m: wide;
+  }
+  .m2-1 {
+    --v: 1;
+  }
+}
+"#)
+}
+
+test "css utility: extra: ratio with a modifier function" {
+    let classes: Vec<str> = [r#"r2-16/9"#, r#"r2-4"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility r2-* { aspect-ratio: --value(ratio); --m: --modifier(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities;
+"#)
+}
+
+test "css utility: extra: ratio drops other values" {
+    let classes: Vec<str> = [r#"r3-16/9"#, r#"r3-4"#, r#"r3-016/9"#, r#"r3-1/0"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility r3-* { --n: --value(number); --r: --value(ratio); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .r3-1\/0 {
+    --r: 1 / 0;
+  }
+  .r3-4 {
+    --n: 4;
+  }
+  .r3-016\/9 {
+    --r: 016 / 9;
+  }
+  .r3-16\/9 {
+    --r: 16 / 9;
+  }
+}
+"#)
+}
+
+test "css utility: extra: percentages" {
+    let classes: Vec<str> = [r#"pc-50%"#, r#"pc-5.5%"#, r#"pc-0%"#, r#"pc-050%"#, r#"pc-50"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility pc-* { width: --value(percentage); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .pc-0\% {
+    width: 0%;
+  }
+  .pc-50\% {
+    width: 50%;
+  }
+}
+"#)
+}
+
+test "css utility: extra: negative and double-dash roots" {
+    let classes: Vec<str> = [r#"-neg-4"#, r#"neg-4"#, r#"dd--3"#, r#"dd-3"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility -neg-* { margin: calc(--value(integer) * -1px); } @utility dd--* { --dd: --value(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .-neg-4 {
+    margin: calc(4 * -1px);
+  }
+  .dd--3 {
+    --dd: 3;
+  }
+}
+"#)
+}
+
+test "css utility: extra: nested keys and literals" {
+    let classes: Vec<str> = [r#"nk-a"#, r#"nk-x"#, r#"nk-b"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@theme { --foo-a: 1px; --foo-a--bar: 2px; } @utility nk-* { --a: --value(--foo); --b: --value(--foo-*--bar, 'x'); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --foo-a: 1px;
+    --foo-a--bar: 2px;
+  }
+}
+@layer utilities {
+  .nk-a {
+    --a: var(--foo-a);
+    --b: var(--foo-a--bar);
+  }
+  .nk-x {
+    --b: x;
+  }
+}
+"#)
+}
+
+test "css utility: extra: theme value with modifier" {
+    let classes: Vec<str> = [r#"tc-red-500"#, r#"tc-red-500/50"#, r#"tc-[red]"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility tc-* { color: --value(--color-*); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --color-red-500: oklch(63.7% 0.237 25.331);
+  }
+}
+@layer utilities {
+  .tc-red-500 {
+    color: var(--color-red-500);
+  }
+}
+"#)
+}
+
+test "css utility: extra: a value in a nested rule and at-rule" {
+    let classes: Vec<str> = [r#"ne-2"#, r#"ne-x"#, r#"ne-y"#, r#"hover:ne-2"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility ne-* { &:hover { --h: --value(integer); } @media (width >= 10px) { --m: --value('x', integer); } --top: 1; }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .ne-2 {
+    &:hover {
+      --h: 2;
+    }
+    @media (width >= 10px) {
+      --m: 2;
+    }
+    --top: 1;
+  }
+  .ne-x {
+    @media (width >= 10px) {
+      --m: x;
+    }
+    --top: 1;
+  }
+  @media (hover: hover) {
+    .hover\:ne-2:hover:hover {
+      --h: 2;
+    }
+    @media (width >= 10px) {
+      .hover\:ne-2:hover {
+        --m: 2;
+      }
+    }
+    .hover\:ne-2:hover {
+      --top: 1;
+    }
+  }
+}
+"#)
+}
+
+test "css utility: extra: static and functional of one root" {
+    let classes: Vec<str> = [r#"sf"#, r#"sf-2"#, r#"sf-a"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility sf { --s: 1; } @utility sf-* { --f: --value(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .sf {
+    --s: 1;
+  }
+  .sf-2 {
+    --f: 2;
+  }
+}
+"#)
+}
+
+test "css utility: extra: escaped static names" {
+    let classes: Vec<str> = [r#"w-1/7"#, r#"p-1.5x"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility w-1\/7 { width: 14%; } @utility p-1\.5x { --x: 1; }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .w-1\/7 {
+    width: 14%;
+    width: calc(1 / 7 * 100%);
+  }
+  .p-1\.5x {
+    --x: 1;
+  }
+}
+"#)
+}
+
+test "css utility: extra: important and variants" {
+    let classes: Vec<str> = [r#"imp-2"#, r#"imp-2!"#, r#"md:hover:imp-3"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility imp-* { --i: --value(integer) !important; --j: --value(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .imp-2 {
+    --i: 2 !important;
+    --j: 2;
+  }
+  .imp-2\! {
+    --i: 2 !important;
+    --j: 2 !important;
+  }
+  @media (width >= 48rem) {
+    @media (hover: hover) {
+      .md\:hover\:imp-3:hover {
+        --i: 3 !important;
+        --j: 3;
+      }
+    }
+  }
+}
+"#)
+}
+
+test "css utility: extra: a default in a value function" {
+    let classes: Vec<str> = [r#"df"#, r#"df-4"#, r#"df/5"#, r#"df-4/5"#, r#"df/x"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility df-* { --d: --value(--default(1px 2px), integer); --e: --modifier(--default(3), integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .df {
+    --d: 1px 2px;
+    --e: 3;
+  }
+  .df-4 {
+    --d: 4;
+    --e: 3;
+  }
+  .df-4\/5 {
+    --d: 4;
+    --e: 5;
+  }
+  .df\/5 {
+    --d: 1px 2px;
+    --e: 5;
+  }
+}
+"#)
+}
+
+test "css utility: extra: unsupported bare types" {
+    let classes: Vec<str> = [r#"ub-red"#, r#"ub-4px"#, r#"ub-[4px]"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility ub-* { --c: --value(color, length, [length]); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .ub-\[4px\] {
+    --c: 4px;
+  }
+}
+"#)
+}
+
+test "css utility: extra: theme keys with the line-height syntax" {
+    let classes: Vec<str> = [r#"tx-sm"#, r#"tx-xl"#, r#"tx-foo"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility tx-* { font-size: --value(--text); line-height: --value(--text-*--line-height); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --text-sm: 0.875rem;
+    --text-sm--line-height: calc(1.25 / 0.875);
+    --text-xl: 1.25rem;
+    --text-xl--line-height: calc(1.75 / 1.25);
+  }
+}
+@layer utilities {
+  .tx-sm {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+  .tx-xl {
+    font-size: var(--text-xl);
+    line-height: var(--text-xl--line-height);
+  }
+}
+"#)
+}
+
+test "css utility: extra: numbers" {
+    let classes: Vec<str> = [r#"nu-2"#, r#"nu-2.5"#, r#"nu-2.3"#, r#"nu-0.25"#, r#"nu-02"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility nu-* { --n: --value(number); --i: --value(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities {
+  .nu-2 {
+    --n: 2;
+    --i: 2;
+  }
+  .nu-0\.25 {
+    --n: 0.25;
+  }
+  .nu-2\.5 {
+    --n: 2.5;
+  }
+}
+"#)
+}
+
+test "css utility: extra: whitespace in theme keys" {
+    let classes: Vec<str> = [r#"ws-a"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@theme { --ws-a: 1; --ws-a--b: 2; } @utility ws-* { --x: --value(--ws --b); --y: --value(--ws-\* --b); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --ws-a--b: 2;
+  }
+}
+@layer utilities {
+  .ws-a {
+    --x: var(--ws-a--b);
+    --y: var(--ws-a--b);
+  }
+}
+"#)
+}
+
+test "css utility: extra: no value function" {
+    let classes: Vec<str> = [r#"nv-1"#, r#"nv-1/2"#, r#"nv"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility nv-* { --x: 1; --y: --modifier(integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer utilities;
+"#)
+}
+
+test "css utility: extra: invalid functional name" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility foo-[a]-* { --x: 1; }"#, classes, r#"(error: `@utility foo-[a]-*` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: extra: invalid static names" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility Foo { --x: 1; }"#, classes, r#"(error: `@utility Foo` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: extra: dot name" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility foo.bar { --x: 1; }"#, classes, r#"(error: `@utility foo.bar` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: extra: trailing dash" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility foo- { --x: 1; }"#, classes, r#"(error: `@utility foo-` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+
+test "css utility: extra: percent name" {
+    let classes: Vec<str> = []
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility foo-p% { --x: 1; }"#, classes, r#"(error: `@utility foo-p%` defines an invalid utility name. Utilities should be alphanumeric and start with a lowercase letter.)"#)
+}
+test "css utility: valid static utility names" {
+    let valid: Vec<str> = ["foo", "foo-123", "foo-2.5", "-foo", "foo-bar", "foo_bar", "foo-50%", "foo-1/2", "foo-sm/8", "foo-4/snug", "foo_", "foo/bar"]
+    let invalid: Vec<str> = ["Foo", "-Foo", "foo-", "foo-1/", "foo-p%", "foo.bar", "foo-1..5", "foo..bar", "foo/bar/baz"]
+    for n in valid { assert tailwind.is_valid_static_utility_name(n) }
+    for n in invalid { assert !tailwind.is_valid_static_utility_name(n) }
+}
+
+test "css utility: valid functional utility names" {
+    let valid: Vec<str> = ["foo-*", "foo--*", "-foo-*", "foo-bar-*", "foo_bar-*"]
+    let invalid: Vec<str> = ["foo", "Foo-*", "-Foo-*", "foo!-*", "foo-[…]"]
+    for n in valid { assert tailwind.is_valid_functional_utility_name(n) }
+    for n in invalid { assert !tailwind.is_valid_functional_utility_name(n) }
+}
+
+test "css utility: names, roots and kinds" {
+    let .Some((root, kind, u)) = tailwind.css_utility("tab-*", [tailwind.decl("tab-size", "--value(--tab-size, integer)")]) else { assert false; return }
+    assert root == "tab" && kind == .Functional && u.functional
+    assert tailwind.to_css(u.nodes) == "tab-size: --value(--tab-size-*,integer);\n"
+    let .Some((r2, k2, _)) = tailwind.css_utility("push-1\\/2", [tailwind.decl("right", "50%")]) else { assert false; return }
+    assert r2 == "push-1/2" && k2 == .Static
+    assert tailwind.css_utility("foo*", [tailwind.decl("color", "red")]).is_none()
+}
+
+// With `@apply` (`apply.blood`) too: the body `@apply` gives the utility keeps its normalized
+// `--value(…)`s.
+
+test "css utility: extra: @apply with value functions" {
+    let classes: Vec<str> = [r#"ap-4"#, r#"ap-red-500"#, r#"md:ap-2"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility ap-* { @apply flex; margin: --spacing(--value(--spacing)); --x: --value(--color, integer); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --color-red-500: oklch(63.7% 0.237 25.331);
+  }
+}
+@layer utilities {
+  .ap-4 {
+    display: flex;
+    --x: 4;
+  }
+  .ap-red-500 {
+    display: flex;
+    --x: var(--color-red-500);
+  }
+  @media (width >= 48rem) {
+    .md\:ap-2 {
+      display: flex;
+      --x: 2;
+    }
+  }
+}
+"#)
+}
+
+test "css utility: extra: two definitions of one root" {
+    let classes: Vec<str> = [r#"two-3"#, r#"two-red-500"#]
+    assert cu_expect(r#"@import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);
+@utility two-* { --a: --value(integer); } @utility two-* { @apply flex; --b: --value(--color-*); }"#, classes, r#"/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer theme {
+  :root, :host {
+    --color-red-500: oklch(63.7% 0.237 25.331);
+  }
+}
+@layer utilities {
+  .two-red-500 {
+    display: flex;
+    --b: var(--color-red-500);
+  }
+  .two-3 {
+    --a: 3;
+  }
+}
+"#)
+}

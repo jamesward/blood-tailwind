@@ -1,0 +1,739 @@
+/// Tailwind's utilities, part 5: `utilities.ts` (v4.3.5) lines 4793–6104.
+namespace tailwind
+
+/// The functions this part's utilities compile by, with what their closures captured.
+pub enum tailwind.U5Fn {
+    /// `transition-*`'s handle, with the default timing function and duration.
+    Transition { timing: str, duration: str },
+    /// A bare positive integer in milliseconds: `delay-150`.
+    BareMs,
+    /// A bare positive integer in pixels: `outline-offset-2`.
+    BarePx,
+    /// A bare opacity as a percentage: `opacity-50`.
+    BareOpacity,
+    Duration,
+    Ease,
+    Content,
+    Leading,
+    Tracking,
+    Outline,
+    Text,
+    TextShadow,
+    Shadow,
+    InsetShadow,
+    /// `ring-*`, with the theme's default ring color.
+    Ring { default_color: str },
+    InsetRing,
+    RingOffset,
+    Container,
+}
+
+priv fn u5_fn(f: tailwind.U5Fn) -> tailwind.UtilityFn { tailwind.UtilityFn.U5 { f: f.clone() } }
+
+priv fn u5_custom(f: tailwind.U5Fn) -> tailwind.Compile { tailwind.Compile.Custom { f: u5_fn(f) } }
+
+priv fn u5_handle_of(f: tailwind.U5Fn) -> tailwind.Handle { tailwind.Handle.Custom { f: u5_fn(f) } }
+
+priv fn u5_bare_of(f: tailwind.U5Fn) -> tailwind.Bare { tailwind.Bare.Custom { f: u5_fn(f) } }
+
+/// `atRoot([property(…)])` for each of `names`, with no initial value or syntax.
+priv fn u5_properties(names: Vec<str>) -> tailwind.Node {
+    tailwind.at_root([tailwind.property(n, .None, .None) for n in names])
+}
+
+priv fn u5_nodes(nodes: Vec<tailwind.Node>) -> tailwind.Compiled { tailwind.Compiled.Nodes { nodes: nodes.clone() } }
+
+// ---- values ----
+
+priv fn u5_transition_decls(property: str, timing: str, duration: str) -> Vec<tailwind.Node> {
+    [
+        tailwind.decl("transition-property", property),
+        tailwind.decl("transition-timing-function", timing),
+        tailwind.decl("transition-duration", duration),
+    ]
+}
+
+priv fn u5_duration_property() -> tailwind.Node { u5_properties(["--tw-duration"]) }
+
+priv fn u5_ease_property() -> tailwind.Node { u5_properties(["--tw-ease"]) }
+
+priv fn u5_contain_value() -> str { "var(--tw-contain-size, ) var(--tw-contain-layout, ) var(--tw-contain-paint, ) var(--tw-contain-style, )" }
+
+priv fn u5_contain_properties() -> tailwind.Node {
+    u5_properties(["--tw-contain-size", "--tw-contain-layout", "--tw-contain-paint", "--tw-contain-style"])
+}
+
+priv fn u5_leading_nodes(value: str) -> Vec<tailwind.Node> {
+    [u5_properties(["--tw-leading"]), tailwind.decl("--tw-leading", value), tailwind.decl("line-height", value)]
+}
+
+priv fn u5_font_variant_numeric_value() -> str {
+    "var(--tw-ordinal, ) var(--tw-slashed-zero, ) var(--tw-numeric-figure, ) var(--tw-numeric-spacing, ) var(--tw-numeric-fraction, )"
+}
+
+priv fn u5_font_variant_numeric_properties() -> tailwind.Node {
+    u5_properties(["--tw-ordinal", "--tw-slashed-zero", "--tw-numeric-figure", "--tw-numeric-spacing", "--tw-numeric-fraction"])
+}
+
+priv fn u5_outline_properties() -> tailwind.Node {
+    tailwind.at_root([tailwind.property("--tw-outline-style", .Some("solid"), .None)])
+}
+
+priv fn u5_outline_width(value: str) -> Vec<tailwind.Node> {
+    [u5_outline_properties(), tailwind.decl("outline-style", "var(--tw-outline-style)"), tailwind.decl("outline-width", value)]
+}
+
+priv fn u5_text_shadow_properties() -> tailwind.Node {
+    tailwind.at_root([
+        tailwind.property("--tw-text-shadow-color", .None, .None),
+        tailwind.property("--tw-text-shadow-alpha", .Some("100%"), .Some("<percentage>")),
+    ])
+}
+
+priv fn u5_box_shadow_value() -> str {
+    "var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)"
+}
+
+priv fn u5_null_shadow() -> str { "0 0 #0000" }
+
+priv fn u5_box_shadow_properties() -> tailwind.Node {
+    let null_shadow = u5_null_shadow()
+    tailwind.at_root([
+        tailwind.property("--tw-shadow", .Some(null_shadow.clone()), .None),
+        tailwind.property("--tw-shadow-color", .None, .None),
+        tailwind.property("--tw-shadow-alpha", .Some("100%"), .Some("<percentage>")),
+        tailwind.property("--tw-inset-shadow", .Some(null_shadow.clone()), .None),
+        tailwind.property("--tw-inset-shadow-color", .None, .None),
+        tailwind.property("--tw-inset-shadow-alpha", .Some("100%"), .Some("<percentage>")),
+        tailwind.property("--tw-ring-color", .None, .None),
+        tailwind.property("--tw-ring-shadow", .Some(null_shadow.clone()), .None),
+        tailwind.property("--tw-inset-ring-color", .None, .None),
+        tailwind.property("--tw-inset-ring-shadow", .Some(null_shadow.clone()), .None),
+        // Legacy
+        tailwind.property("--tw-ring-inset", .None, .None),
+        tailwind.property("--tw-ring-offset-width", .Some("0px"), .Some("<length>")),
+        tailwind.property("--tw-ring-offset-color", .Some("#fff"), .None),
+        tailwind.property("--tw-ring-offset-shadow", .Some(null_shadow.clone()), .None),
+    ])
+}
+
+priv fn u5_box_shadow_decl() -> tailwind.Node { tailwind.decl("box-shadow", u5_box_shadow_value()) }
+
+priv fn u5_ring_shadow_value(value: str, default_color: str) -> str {
+    "var(--tw-ring-inset, ) 0 0 0 calc(${value} + var(--tw-ring-offset-width)) var(--tw-ring-color, ${default_color})"
+}
+
+priv fn u5_inset_ring_shadow_value(value: str) -> str { "inset 0 0 0 ${value} var(--tw-inset-ring-color, currentcolor)" }
+
+priv fn u5_ring_offset_shadow_value() -> str { "var(--tw-ring-inset, ) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color)" }
+
+/// `var(name, color)`: the `varInjector` of the shadow utilities.
+priv fn u5_inject(name: str, color: str) -> str { "var(${name}, ${color})" }
+
+/// `value` with each shadow's color in custom property `color_var` at opacity `alpha`, as
+/// `property`; with a fallback where the relative color syntax needs values only known when the
+/// page renders. Tailwind's `alphaReplacedShadowProperties`.
+priv fn u5_alpha_replaced_shadow(property: str, value: str, alpha: Option<str>, color_var: str, prefix: str) -> Vec<tailwind.Node> {
+    let replaced = tailwind.replace_shadow_colors(value) { color =>
+        match alpha {
+            .None => u5_inject(color_var, color),
+            // When the input is currentcolor, we use our existing `color-mix(…)` approach to
+            // increase browser support. Note that the fallback of this is handled more
+            // generically in post-processing.
+            .Some(a) => if color.starts_with("current") { u5_inject(color_var, tailwind.with_alpha(color, a)) } else { u5_inject(color_var, tailwind.replace_alpha(color, a)) },
+        }
+    }
+    // If any dynamic values are needed for the relative color syntax, we need to insert a
+    // replacement as lightningcss won't be able to resolve them statically.
+    let marked = tailwind.replace_shadow_colors(value) { color =>
+        match alpha {
+            .Some(a) => if !color.starts_with("current") && (color.starts_with("var(") || a.starts_with("var(")) { "\u{1}" } else { "" },
+            .None => "",
+        }
+    }
+    if marked.contains("\u{1}") {
+        let plain = tailwind.replace_shadow_colors(value) { color => u5_inject(color_var, color) }
+        return [
+            tailwind.decl(property, u5_apply_prefix(plain, prefix)),
+            tailwind.rule("@supports (color: lab(from red l a b))", [tailwind.decl(property, u5_apply_prefix(replaced, prefix))]),
+        ]
+    }
+    [tailwind.decl(property, u5_apply_prefix(replaced, prefix))]
+}
+
+priv fn u5_apply_prefix(x: str, prefix: str) -> str {
+    if prefix.is_empty() { return x.clone() }
+    let parts: Vec<str> = ["${prefix.trim()} ${v.trim()}" for v in tailwind.segment(x, ',')]
+    std.text.join(parts, ", ")
+}
+
+/// The opacity of a shadow's modifier: an arbitrary one, or a valid named one as a percentage.
+priv fn u5_alpha(modifier: Option<tailwind.Modifier>) -> Option<str> {
+    match modifier {
+        .Some(.Arbitrary { value }) => .Some(value.clone()),
+        .Some(.Named { value }) => if tailwind.is_valid_opacity_value(value) { .Some("${value}%") } else { .None },
+        .None => .None,
+    }
+}
+
+/// The value of a modifier, either kind.
+priv fn u5_modifier_value(m: tailwind.Modifier) -> str {
+    match m { .Arbitrary { value } => value.clone(), .Named { value } => value.clone() }
+}
+
+/// The type of an arbitrary value: its hint, or the first of `types` it is.
+priv fn u5_type_of(data_type: Option<str>, value: str, types: Vec<tailwind.DataType>) -> str {
+    if data_type is .Some(t) { return t.clone() }
+    match tailwind.infer_data_type(value, types) { .Some(t) => t.name(), .None => "" }
+}
+
+// ---- registering ----
+
+/// This part's utilities, in Tailwind's order.
+pub fn tailwind.register_utilities_5(mut ds: tailwind.DesignSystem) {
+    let timing = "var(--tw-ease, ${ds.theme.resolve(.None, ["--default-transition-timing-function"]) ?? "ease"})"
+    let duration = "var(--tw-duration, ${ds.theme.resolve(.None, ["--default-transition-duration"]) ?? "0s"})"
+
+    ds.functional_utility("transition", tailwind.Functional {
+        default_value: .Some(.Some("color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter, display, content-visibility, overlay, pointer-events")),
+        theme_keys: ["--transition-property"],
+        handle: u5_handle_of(.Transition { timing: timing.clone(), duration: duration.clone() }),
+        static_values: [
+            ("none", [tailwind.decl("transition-property", "none")]),
+            ("all", u5_transition_decls("all", timing, duration)),
+            ("colors", u5_transition_decls("color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to", timing, duration)),
+            ("opacity", u5_transition_decls("opacity", timing, duration)),
+            ("shadow", u5_transition_decls("box-shadow", timing, duration)),
+            ("transform", u5_transition_decls("transform, translate, scale, rotate", timing, duration)),
+        ],
+    })
+
+    ds.static_utility("transition-discrete", [("transition-behavior", "allow-discrete")])
+    ds.static_utility("transition-normal", [("transition-behavior", "normal")])
+
+    ds.functional_utility("delay", tailwind.Functional {
+        bare: u5_bare_of(.BareMs),
+        theme_keys: ["--transition-delay"],
+        handle: tailwind.props("transition-delay"),
+    })
+
+    ds.static_nodes("duration-initial", [u5_duration_property(), tailwind.decl("--tw-duration", "initial")])
+    ds.utility("duration", .Functional, u5_custom(.Duration))
+
+    ds.functional_utility("ease", tailwind.Functional {
+        theme_keys: ["--ease"],
+        handle: u5_handle_of(.Ease),
+        static_values: [
+            ("initial", [u5_ease_property(), tailwind.decl("--tw-ease", "initial")]),
+            ("linear", [u5_ease_property(), tailwind.decl("--tw-ease", "linear"), tailwind.decl("transition-timing-function", "linear")]),
+        ],
+    })
+
+    ds.static_utility("will-change-auto", [("will-change", "auto")])
+    ds.static_utility("will-change-scroll", [("will-change", "scroll-position")])
+    ds.static_utility("will-change-contents", [("will-change", "contents")])
+    ds.static_utility("will-change-transform", [("will-change", "transform")])
+    ds.functional_utility("will-change", tailwind.Functional { handle: tailwind.props("will-change") })
+
+    ds.static_utility("content-none", [("--tw-content", "none"), ("content", "none")])
+    // BC: We only read from the `--content` theme key for compatibility reasons. It's recommended
+    // to use the utility with arbitrary values instead.
+    ds.functional_utility("content", tailwind.Functional { theme_keys: ["--content"], handle: u5_handle_of(.Content) })
+
+    let contain = u5_contain_value()
+    ds.static_utility("contain-none", [("contain", "none")])
+    ds.static_utility("contain-content", [("contain", "content")])
+    ds.static_utility("contain-strict", [("contain", "strict")])
+    let contains: Vec<(str, str, str)> = [
+        ("contain-size", "--tw-contain-size", "size"),
+        ("contain-inline-size", "--tw-contain-size", "inline-size"),
+        ("contain-layout", "--tw-contain-layout", "layout"),
+        ("contain-paint", "--tw-contain-paint", "paint"),
+        ("contain-style", "--tw-contain-style", "style"),
+    ]
+    for (name, var, value) in contains {
+        ds.static_nodes(name, [u5_contain_properties(), tailwind.decl(var, value), tailwind.decl("contain", contain)])
+    }
+    ds.functional_utility("contain", tailwind.Functional { handle: tailwind.props("contain") })
+
+    ds.static_utility("forced-color-adjust-none", [("forced-color-adjust", "none")])
+    ds.static_utility("forced-color-adjust-auto", [("forced-color-adjust", "auto")])
+
+    ds.spacing_utility("leading", ["--leading", "--spacing"], u5_handle_of(.Leading), tailwind.SpacingOptions {
+        static_values: [("none", u5_leading_nodes("1"))],
+    })
+
+    ds.functional_utility("tracking", tailwind.Functional {
+        supports_negative: true,
+        theme_keys: ["--tracking"],
+        handle: u5_handle_of(.Tracking),
+    })
+
+    ds.static_utility("antialiased", [("-webkit-font-smoothing", "antialiased"), ("-moz-osx-font-smoothing", "grayscale")])
+    ds.static_utility("subpixel-antialiased", [("-webkit-font-smoothing", "auto"), ("-moz-osx-font-smoothing", "auto")])
+
+    let numeric = u5_font_variant_numeric_value()
+    ds.static_utility("normal-nums", [("font-variant-numeric", "normal")])
+    let numerics: Vec<(str, str)> = [
+        ("ordinal", "--tw-ordinal"),
+        ("slashed-zero", "--tw-slashed-zero"),
+        ("lining-nums", "--tw-numeric-figure"),
+        ("oldstyle-nums", "--tw-numeric-figure"),
+        ("proportional-nums", "--tw-numeric-spacing"),
+        ("tabular-nums", "--tw-numeric-spacing"),
+        ("diagonal-fractions", "--tw-numeric-fraction"),
+        ("stacked-fractions", "--tw-numeric-fraction"),
+    ]
+    for (name, var) in numerics {
+        ds.static_nodes(name, [u5_font_variant_numeric_properties(), tailwind.decl(var, name), tailwind.decl("font-variant-numeric", numeric)])
+    }
+
+    ds.static_nodes("outline-hidden", [
+        tailwind.decl("--tw-outline-style", "none"),
+        tailwind.decl("outline-style", "none"),
+        tailwind.at_rule("@media", "(forced-colors: active)", [tailwind.decl("outline", "2px solid transparent"), tailwind.decl("outline-offset", "2px")]),
+    ])
+    for style in ["none", "solid", "dashed", "dotted", "double"] {
+        ds.static_utility("outline-${style}", [("--tw-outline-style", style.clone()), ("outline-style", style.clone())])
+    }
+    ds.utility("outline", .Functional, u5_custom(.Outline))
+    ds.functional_utility("outline-offset", tailwind.Functional {
+        supports_negative: true,
+        theme_keys: ["--outline-offset"],
+        bare: u5_bare_of(.BarePx),
+        handle: tailwind.props("outline-offset"),
+    })
+
+    ds.functional_utility("opacity", tailwind.Functional {
+        theme_keys: ["--opacity"],
+        bare: u5_bare_of(.BareOpacity),
+        handle: tailwind.props("opacity"),
+    })
+
+    ds.functional_utility("underline-offset", tailwind.Functional {
+        supports_negative: true,
+        theme_keys: ["--text-underline-offset"],
+        bare: u5_bare_of(.BarePx),
+        handle: tailwind.props("text-underline-offset"),
+        static_values: [("auto", [tailwind.decl("text-underline-offset", "auto")])],
+    })
+
+    ds.utility("text", .Functional, u5_custom(.Text))
+
+    ds.static_nodes("text-shadow-initial", [u5_text_shadow_properties(), tailwind.decl("--tw-text-shadow-color", "initial")])
+    ds.utility("text-shadow", .Functional, u5_custom(.TextShadow))
+
+    ds.static_nodes("shadow-initial", [u5_box_shadow_properties(), tailwind.decl("--tw-shadow-color", "initial")])
+    ds.utility("shadow", .Functional, u5_custom(.Shadow))
+
+    ds.static_nodes("inset-shadow-initial", [u5_box_shadow_properties(), tailwind.decl("--tw-inset-shadow-color", "initial")])
+    ds.utility("inset-shadow", .Functional, u5_custom(.InsetShadow))
+
+    ds.static_nodes("ring-inset", [u5_box_shadow_properties(), tailwind.decl("--tw-ring-inset", "inset")])
+    let default_ring_color = ds.theme.get(["--default-ring-color"]) ?? "currentcolor"
+    ds.utility("ring", .Functional, u5_custom(.Ring { default_color: default_ring_color }))
+    ds.utility("inset-ring", .Functional, u5_custom(.InsetRing))
+    ds.utility("ring-offset", .Functional, u5_custom(.RingOffset))
+
+    ds.utility("@container", .Functional, u5_custom(.Container))
+}
+
+// ---- dispatch ----
+
+/// Function `f` compiling candidate `c`.
+pub fn tailwind.u5_compile(f: tailwind.U5Fn, c: tailwind.Candidate, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Functional { value, modifier, .. } = c.base else { return .Skip }
+    match f {
+        .Duration => u5_duration(value, modifier, theme),
+        .Outline => u5_outline(value, modifier, theme),
+        .Text => u5_text(value, modifier, theme),
+        .TextShadow => u5_shadow(u5_text_shadow_kind(), value, modifier, theme),
+        .Shadow => u5_shadow(u5_box_shadow_kind(), value, modifier, theme),
+        .InsetShadow => u5_shadow(u5_inset_shadow_kind(), value, modifier, theme),
+        .Ring { default_color } => u5_ring(value, modifier, theme, default_color),
+        .InsetRing => u5_inset_ring(value, modifier, theme),
+        .RingOffset => u5_ring_offset(value, modifier, theme),
+        .Container => u5_container(value, modifier),
+        _ => .Skip,
+    }
+}
+
+/// Function `f` as a `handle` of `value`.
+pub fn tailwind.u5_handle(f: tailwind.U5Fn, value: str, data_type: Option<str>, theme: tailwind.Theme) -> Option<Vec<tailwind.Node>> {
+    match f {
+        .Transition { timing, duration } => .Some(u5_transition_decls(value, timing, duration)),
+        .Ease => .Some([u5_ease_property(), tailwind.decl("--tw-ease", value), tailwind.decl("transition-timing-function", value)]),
+        .Content => .Some([
+            tailwind.at_root([tailwind.property("--tw-content", .Some("\"\""), .None)]),
+            tailwind.decl("--tw-content", value),
+            tailwind.decl("content", "var(--tw-content)"),
+        ]),
+        .Leading => .Some(u5_leading_nodes(value)),
+        .Tracking => .Some([u5_properties(["--tw-tracking"]), tailwind.decl("--tw-tracking", value), tailwind.decl("letter-spacing", value)]),
+        _ => .None,
+    }
+}
+
+/// Function `f` as a `handleBareValue` of `value`.
+pub fn tailwind.u5_bare(f: tailwind.U5Fn, value: str, fraction: Option<str>, theme: tailwind.Theme) -> Option<str> {
+    match f {
+        .BareMs => if tailwind.is_positive_integer(value) { .Some("${value}ms") } else { .None },
+        .BarePx => if tailwind.is_positive_integer(value) { .Some("${value}px") } else { .None },
+        .BareOpacity => if tailwind.is_valid_opacity_value(value) { .Some("${value}%") } else { .None },
+        _ => .None,
+    }
+}
+
+// ---- functional utilities ----
+
+priv fn u5_duration(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    // This utility doesn't support modifiers.
+    if modifier.is_some() { return .Skip }
+    // This utility doesn't support `DEFAULT` values.
+    let .Some(v) = cv else { return .Skip }
+    // Find the actual CSS value that the candidate value maps to.
+    let value: Option<str> = match v {
+        .Arbitrary { value: a, .. } => .Some(a.clone()),
+        .Named { value: n, fraction } => {
+            let key = match fraction { .Some(f) => f.clone(), .None => n.clone() }
+            let resolved = theme.resolve(.Some(key), ["--transition-duration"])
+            if resolved.is_none() && tailwind.is_positive_integer(n) { .Some("${n}ms") } else { resolved }
+        },
+    }
+    // If the candidate value (like the `sm` in `max-w-sm`) doesn't resolve to an actual value,
+    // don't generate any rules.
+    let .Some(d) = value else { return .Skip }
+    u5_nodes([u5_duration_property(), tailwind.decl("--tw-duration", d), tailwind.decl("transition-duration", d)])
+}
+
+priv fn u5_outline(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = cv else {
+        if modifier.is_some() { return .Skip }
+        return u5_nodes(u5_outline_width(theme.get(["--default-outline-width"]) ?? "1px"))
+    }
+    match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color, .Length, .Number, .Percentage]) {
+                "length" | "number" | "percentage" => {
+                    if modifier.is_some() { return .Skip }
+                    u5_nodes(u5_outline_width(value))
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    u5_nodes([tailwind.decl("outline-color", col)])
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // `outline-color` property
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--outline-color", "--color"]) is .Some(col) {
+                return u5_nodes([tailwind.decl("outline-color", col)])
+            }
+            // `outline-width` property
+            if modifier.is_some() { return .Skip }
+            if theme.resolve(.Some(n.clone()), ["--outline-width"]) is .Some(w) { return u5_nodes(u5_outline_width(w)) }
+            if tailwind.is_positive_integer(n) { return u5_nodes(u5_outline_width("${n}px")) }
+            .Skip
+        },
+    }
+}
+
+/// The line height a font size's modifier gives, if it gives one: none is Tailwind's `null`, no CSS.
+priv fn u5_line_height(m: tailwind.Modifier, theme: tailwind.Theme) -> Option<str> {
+    let mv = u5_modifier_value(m)
+    let modifier: Option<str> = match m {
+        .Arbitrary { value } => .Some(value.clone()),
+        .Named { value } => theme.resolve(.Some(value.clone()), ["--leading"]),
+    }
+    if modifier.is_none() && tailwind.is_valid_spacing_multiplier(mv) {
+        if theme.resolve(.None, ["--spacing"]).is_none() { return .None }
+        modifier = .Some("--spacing(${mv})")
+    }
+    // Shorthand for `leading-none`
+    if modifier.is_none() && mv == "none" { modifier = .Some("1") }
+    modifier
+}
+
+priv fn u5_text(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = cv else { return .Skip }
+    let n = match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color, .Length, .Percentage, .AbsoluteSize, .RelativeSize]) {
+                "size" | "length" | "percentage" | "absolute-size" | "relative-size" => {
+                    let .Some(m) = modifier else { return u5_nodes([tailwind.decl("font-size", value)]) }
+                    let .Some(h) = u5_line_height(m, theme) else { return .Invalid }
+                    return u5_nodes([tailwind.decl("font-size", value), tailwind.decl("line-height", h)])
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    return u5_nodes([tailwind.decl("color", col)])
+                },
+            }
+        },
+        .Named { value, .. } => value.clone(),
+    }
+    // `color` property
+    if tailwind.resolve_theme_color(n, modifier, theme, ["--text-color", "--color"]) is .Some(col) {
+        return u5_nodes([tailwind.decl("color", col)])
+    }
+    // `font-size` property
+    let .Some((font_size, options)) = theme.resolve_with(n, ["--text"], ["--line-height", "--letter-spacing", "--font-weight"]) else { return .Skip }
+    if modifier is .Some(m) {
+        let .Some(h) = u5_line_height(m, theme) else { return .Invalid }
+        return u5_nodes([tailwind.decl("font-size", font_size), tailwind.decl("line-height", h)])
+    }
+    let out: Vec<tailwind.Node> = [tailwind.decl("font-size", font_size)]
+    for (name, prop, var) in [("--line-height", "line-height", "--tw-leading"), ("--letter-spacing", "letter-spacing", "--tw-tracking"), ("--font-weight", "font-weight", "--tw-font-weight")] {
+        for (k, val) in options {
+            if k == name && !val.is_empty() { out.push(tailwind.decl(prop, "var(${var}, ${val})")) }
+        }
+    }
+    u5_nodes(out)
+}
+
+/// What sets one of the shadow utilities (`text-shadow`, `shadow`, `inset-shadow`) apart.
+priv struct U5ShadowKind {
+    /// The property a shadow's value goes to.
+    property: str
+    color_var: str
+    alpha_var: str
+    /// Where the shadows are in the theme: `--shadow` and `--shadow-lg`.
+    theme_key: str
+    color_keys: Vec<str>
+    /// The `@property` rules.
+    props: tailwind.Node
+    /// What `-none` sets.
+    none: Vec<tailwind.Node>
+    /// What goes after a shadow's value.
+    tail: Vec<tailwind.Node>
+    /// What goes before each of an arbitrary value's shadows.
+    arbitrary_prefix: str
+}
+
+priv fn u5_text_shadow_kind() -> U5ShadowKind {
+    U5ShadowKind {
+        property: "text-shadow",
+        color_var: "--tw-text-shadow-color",
+        alpha_var: "--tw-text-shadow-alpha",
+        theme_key: "--text-shadow",
+        color_keys: ["--text-shadow-color", "--color"],
+        props: u5_text_shadow_properties(),
+        none: [tailwind.decl("text-shadow", "none")],
+        tail: [],
+        arbitrary_prefix: "",
+    }
+}
+
+priv fn u5_box_shadow_kind() -> U5ShadowKind {
+    U5ShadowKind {
+        property: "--tw-shadow",
+        color_var: "--tw-shadow-color",
+        alpha_var: "--tw-shadow-alpha",
+        theme_key: "--shadow",
+        color_keys: ["--box-shadow-color", "--color"],
+        props: u5_box_shadow_properties(),
+        none: [tailwind.decl("--tw-shadow", u5_null_shadow()), u5_box_shadow_decl()],
+        tail: [u5_box_shadow_decl()],
+        arbitrary_prefix: "",
+    }
+}
+
+priv fn u5_inset_shadow_kind() -> U5ShadowKind {
+    U5ShadowKind {
+        property: "--tw-inset-shadow",
+        color_var: "--tw-inset-shadow-color",
+        alpha_var: "--tw-inset-shadow-alpha",
+        theme_key: "--inset-shadow",
+        color_keys: ["--box-shadow-color", "--color"],
+        props: u5_box_shadow_properties(),
+        none: [tailwind.decl("--tw-inset-shadow", "inset ${u5_null_shadow()}"), u5_box_shadow_decl()],
+        tail: [u5_box_shadow_decl()],
+        arbitrary_prefix: "inset",
+    }
+}
+
+/// A shadow `value` at opacity `alpha`: the `@property` rules, the alpha, the shadow.
+priv fn u5_shadow_nodes(k: U5ShadowKind, value: str, alpha: Option<str>, prefix: str) -> tailwind.Compiled {
+    let out: Vec<tailwind.Node> = [k.props.clone()]
+    if alpha is .Some(a) { out.push(tailwind.decl(k.alpha_var, a)) }
+    for n in u5_alpha_replaced_shadow(k.property, value, alpha, k.color_var, prefix) { out.push(n.clone()) }
+    for n in k.tail { out.push(n.clone()) }
+    u5_nodes(out)
+}
+
+/// A shadow color: the `@property` rules and the color, at the opacity the alpha variable gives.
+priv fn u5_shadow_color(k: U5ShadowKind, color: str) -> tailwind.Compiled {
+    u5_nodes([k.props.clone(), tailwind.decl(k.color_var, tailwind.with_alpha(color, "var(${k.alpha_var})"))])
+}
+
+priv fn u5_shadow(k: U5ShadowKind, cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let alpha = u5_alpha(modifier)
+    let .Some(v) = cv else {
+        let .Some(value) = theme.get([k.theme_key.clone()]) else { return .Skip }
+        if modifier.is_some() && alpha.is_none() { return .Skip }
+        return u5_shadow_nodes(k, value, alpha, "")
+    }
+    let n = match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color]) {
+                "color" => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    return u5_shadow_color(k, col)
+                },
+                _ => {
+                    if modifier.is_some() && alpha.is_none() { return .Skip }
+                    return u5_shadow_nodes(k, value, alpha, k.arbitrary_prefix)
+                },
+            }
+        },
+        .Named { value, .. } => value.clone(),
+    }
+    match n {
+        "none" => {
+            if modifier.is_some() { return .Skip }
+            let out: Vec<tailwind.Node> = [k.props.clone()]
+            for d in k.none { out.push(d.clone()) }
+            return u5_nodes(out)
+        },
+        "inherit" => {
+            if modifier.is_some() { return .Skip }
+            return u5_nodes([k.props.clone(), tailwind.decl(k.color_var, "inherit")])
+        },
+        _ => {},
+    }
+    // Shadow size
+    if theme.get(["${k.theme_key}-${n}"]) is .Some(value) {
+        if !value.is_empty() {
+            if modifier.is_some() && alpha.is_none() { return .Skip }
+            return u5_shadow_nodes(k, value, alpha, "")
+        }
+    }
+    // Shadow color
+    if tailwind.resolve_theme_color(n, modifier, theme, k.color_keys) is .Some(col) { return u5_shadow_color(k, col) }
+    .Skip
+}
+
+priv fn u5_ring_width(value: str, default_color: str) -> tailwind.Compiled {
+    u5_nodes([u5_box_shadow_properties(), tailwind.decl("--tw-ring-shadow", u5_ring_shadow_value(value, default_color)), u5_box_shadow_decl()])
+}
+
+priv fn u5_ring(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme, default_color: str) -> tailwind.Compiled {
+    let .Some(v) = cv else {
+        if modifier.is_some() { return .Skip }
+        return u5_ring_width(theme.get(["--default-ring-width"]) ?? "1px", default_color)
+    }
+    match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color, .Length]) {
+                "length" => {
+                    if modifier.is_some() { return .Skip }
+                    u5_ring_width(value, default_color)
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    u5_nodes([tailwind.decl("--tw-ring-color", col)])
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // Ring color
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--ring-color", "--color"]) is .Some(col) {
+                return u5_nodes([tailwind.decl("--tw-ring-color", col)])
+            }
+            // Ring width
+            if modifier.is_some() { return .Skip }
+            let width = theme.resolve(.Some(n.clone()), ["--ring-width"])
+            if width.is_none() && tailwind.is_positive_integer(n) { width = .Some("${n}px") }
+            let .Some(w) = width else { return .Skip }
+            u5_ring_width(w, default_color)
+        },
+    }
+}
+
+priv fn u5_inset_ring_width(value: str) -> tailwind.Compiled {
+    u5_nodes([u5_box_shadow_properties(), tailwind.decl("--tw-inset-ring-shadow", u5_inset_ring_shadow_value(value)), u5_box_shadow_decl()])
+}
+
+priv fn u5_inset_ring(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = cv else {
+        if modifier.is_some() { return .Skip }
+        return u5_inset_ring_width("1px")
+    }
+    match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color, .Length]) {
+                "length" => {
+                    if modifier.is_some() { return .Skip }
+                    u5_inset_ring_width(value)
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    u5_nodes([tailwind.decl("--tw-inset-ring-color", col)])
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // Ring color
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--ring-color", "--color"]) is .Some(col) {
+                return u5_nodes([tailwind.decl("--tw-inset-ring-color", col)])
+            }
+            // Ring width
+            if modifier.is_some() { return .Skip }
+            let width = theme.resolve(.Some(n.clone()), ["--ring-width"])
+            if width.is_none() && tailwind.is_positive_integer(n) { width = .Some("${n}px") }
+            let .Some(w) = width else { return .Skip }
+            u5_inset_ring_width(w)
+        },
+    }
+}
+
+priv fn u5_ring_offset_width(value: str) -> tailwind.Compiled {
+    u5_nodes([tailwind.decl("--tw-ring-offset-width", value), tailwind.decl("--tw-ring-offset-shadow", u5_ring_offset_shadow_value())])
+}
+
+priv fn u5_ring_offset(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>, theme: tailwind.Theme) -> tailwind.Compiled {
+    let .Some(v) = cv else { return .Skip }
+    match v {
+        .Arbitrary { data_type, value } => {
+            match u5_type_of(data_type, value, [.Color, .Length]) {
+                "length" => {
+                    if modifier.is_some() { return .Skip }
+                    u5_ring_offset_width(value)
+                },
+                _ => {
+                    let .Some(col) = tailwind.as_color(value, modifier, theme) else { return .Skip }
+                    u5_nodes([tailwind.decl("--tw-ring-offset-color", col)])
+                },
+            }
+        },
+        .Named { value: n, .. } => {
+            // `--tw-ring-offset-width` property
+            if theme.resolve(.Some(n.clone()), ["--ring-offset-width"]) is .Some(w) {
+                if modifier.is_some() { return .Skip }
+                return u5_ring_offset_width(w)
+            }
+            if tailwind.is_positive_integer(n) {
+                if modifier.is_some() { return .Skip }
+                return u5_ring_offset_width("${n}px")
+            }
+            // `--tw-ring-offset-color` property
+            if tailwind.resolve_theme_color(n, modifier, theme, ["--ring-offset-color", "--color"]) is .Some(col) {
+                return u5_nodes([tailwind.decl("--tw-ring-offset-color", col)])
+            }
+            .Skip
+        },
+    }
+}
+
+priv fn u5_container(cv: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier>) -> tailwind.Compiled {
+    let value: Option<str> = match cv {
+        .None => .Some("inline-size"),
+        .Some(.Arbitrary { value: a, .. }) => .Some(a.clone()),
+        .Some(.Named { value: n, .. }) => if n == "normal" || n == "size" { .Some(n.clone()) } else { .None },
+    }
+    let .Some(t) = value else { return .Skip }
+    if modifier is .Some(m) {
+        return u5_nodes([tailwind.decl("container-type", t), tailwind.decl("container-name", u5_modifier_value(m))])
+    }
+    u5_nodes([tailwind.decl("container-type", t)])
+}

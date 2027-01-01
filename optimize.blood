@@ -1,0 +1,335 @@
+/// A stylesheet made ready to write out (`ast.ts`'s `optimizeAst`): the theme's unused variables
+/// and keyframes gone, `@property` rules once each at the end, fallbacks for browsers without
+/// `@property` or `color-mix(…)`, and nesting flattened.
+namespace tailwind
+
+/// Which fallbacks to add: for browsers without `@property`, and without `color-mix(…)`.
+@derive(Copy)
+pub struct tailwind.Polyfills {
+    pub at_property: bool = true
+    pub color_mix: bool = true
+}
+
+/// What uses which variables: those used outside the theme, and for each variable the theme
+/// variables whose values use it.
+pub struct tailwind.Usage {
+    pub used: Vec<str> = []
+    pub deps: Map<str, Vec<str>> = Map.new()
+    /// The animations `animation` declarations name.
+    pub animations: Vec<str> = []
+}
+
+/// A marker: the nodes of the `Context` it's the source of are the theme's.
+pub fn tailwind.theme_source() -> str { "\u{0}theme" }
+
+/// Whether `n` marks its list as the theme's variables.
+pub fn tailwind.is_theme_slot(n: tailwind.Node) -> bool { n is .Comment { value } && value == "\u{0}theme" }
+
+/// Where the theme's variables go.
+pub fn tailwind.theme_slot() -> tailwind.Node { tailwind.Node.Comment { value: "\u{0}theme" } }
+
+/// `usage` with what `nodes` use added.
+pub fn tailwind.add_usage(nodes: Vec<tailwind.Node>, mut usage: tailwind.Usage) { walk_usage(nodes, mut usage, false) }
+
+priv fn walk_usage(nodes: Vec<tailwind.Node>, mut usage: tailwind.Usage, in_theme: bool) {
+    let theme_here = in_theme
+    for n in nodes { if tailwind.is_theme_slot(n) { theme_here = true } }
+    for n in nodes {
+        match n {
+            .Decl { property, value, .. } => {
+                if property == "--tw-sort" { continue }
+                if property == "animation" && !theme_here {
+                    for name in keyframe_names(value) { if !usage.animations.contains(name) { usage.animations.push(name.clone()) } }
+                }
+                if !value.contains("var(") { continue }
+                let vars = tailwind.variables_in(value)
+                if theme_here && property.starts_with("--") {
+                    for v in vars { usage.deps.push_entry(v.clone(), property.clone()) }
+                } else {
+                    for v in vars { if !usage.used.contains(v) { usage.used.push(v.clone()) } }
+                }
+            },
+            .Rule { nodes: c, .. } => walk_usage(c, mut usage, false),
+            .AtRule { nodes: c, .. } => walk_usage(c, mut usage, false),
+            .AtRoot { nodes: c } => walk_usage(c, mut usage, false),
+            .Context { nodes: c, .. } => walk_usage(c, mut usage, theme_here),
+            _ => {},
+        }
+    }
+}
+
+/// The variables the `var(…)`s in `value` name.
+pub fn tailwind.variables_in(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    collect_vars(tailwind.parse_value(value), mut out, false)
+    out
+}
+
+priv fn collect_vars(nodes: Vec<tailwind.Value>, mut out: Vec<str>, in_var: bool) {
+    for n in nodes {
+        match n {
+            .Function { value, nodes: c } => collect_vars(c, mut out, in_var || value == "var"),
+            .Word { value } => { if in_var && value.starts_with("--") { out.push(value.clone()) } },
+            _ => {},
+        }
+    }
+}
+
+/// The names in an `animation` value: its words.
+priv fn keyframe_names(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == ' ' || c == ',' || c == '\t' || c == '\n' {
+            out.push(cur.to_str() ?? "")
+            cur.clear()
+        } else {
+            cur.push_byte(c)
+        }
+    }
+    out.push(cur.to_str() ?? "")
+    out
+}
+
+priv fn is_used(p: str, theme: tailwind.Theme, usage: tailwind.Usage, mut seen: Vec<str>) -> bool {
+    if seen.contains(p) { return true }
+    seen.push(p.clone())
+    if usage.used.contains(p) || theme.is_static(tailwind.unescape(p)) { return true }
+    let .Some(dependents) = usage.deps.lookup(p) else { return false }
+    for d in dependents { if is_used(d, theme, usage, mut seen) { return true } }
+    false
+}
+
+@derive(Copy)
+priv struct Ctx {
+    theme: bool
+    keyframes: bool
+    supports_color_mix: bool
+}
+
+priv struct Opt {
+    usage: tailwind.Usage
+    polyfills: tailwind.Polyfills
+    at_roots: Vec<tailwind.Node>
+    seen_properties: Vec<str>
+    root_fallbacks: Vec<tailwind.Node>
+    universal_fallbacks: Vec<tailwind.Node>
+}
+
+/// `ast` ready to write out. `usage` is what's used, the utilities' uses included.
+pub fn tailwind.optimize(ast: Vec<tailwind.Node>, theme: tailwind.Theme, move usage: tailwind.Usage, polyfills: tailwind.Polyfills) -> Vec<tailwind.Node> {
+    // the animations of the used `--animate-*` variables are used too
+    for key in theme.values.keys_view() {
+        if !key.starts_with("--animate-") { continue }
+        let p = tailwind.escape_key(key)
+        let seen: Vec<str> = []
+        if !is_used(p, theme, usage, mut seen) { continue }
+        let .Some(v) = theme.values.get_view(key) else { continue }
+        for name in keyframe_names(v.value) { if !usage.animations.contains(name) { usage.animations.push(name.clone()) } }
+    }
+    let o = Opt { usage: move usage, polyfills, at_roots: [], seen_properties: [], root_fallbacks: [], universal_fallbacks: [] }
+    let (out, _) = transform_list(ast, mut o, theme, Ctx { theme: false, keyframes: false, supports_color_mix: false }, 0, .Root)
+    let doc = out
+    for r in o.at_roots { doc.push(r.clone()) }
+    if polyfills.at_property && (!o.root_fallbacks.is_empty() || !o.universal_fallbacks.is_empty()) {
+        let fallback: Vec<tailwind.Node> = []
+        if !o.root_fallbacks.is_empty() { fallback.push(tailwind.style_rule(":root, :host", o.root_fallbacks.clone())) }
+        if !o.universal_fallbacks.is_empty() { fallback.push(tailwind.style_rule("*, ::before, ::after, ::backdrop", o.universal_fallbacks.clone())) }
+        // `@layer properties;` first, after license comments, `@charset` and `@import`s
+        let at = for i in 0..doc.len() {
+            let skip = match doc[i] {
+                .Comment { .. } => true,
+                .AtRule { name, .. } => name == "@charset" || name == "@import",
+                _ => false,
+            }
+            if !skip { break i }
+        } else { doc.len() }
+        let with: Vec<tailwind.Node> = []
+        for i in 0..doc.len() {
+            if i == at { with.push(tailwind.at_rule("@layer", "properties", [])) }
+            with.push(doc[i].clone())
+        }
+        if at == doc.len() { with.push(tailwind.at_rule("@layer", "properties", [])) }
+        with.push(tailwind.at_rule("@layer", "properties", [tailwind.at_rule("@supports", "((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b))))", fallback)]))
+        doc = with
+    }
+    tailwind.handle_nesting(doc)
+}
+
+@derive(Copy, Eq)
+priv enum Owner { Root, AtRule, Rule }
+
+/// `nodes` transformed, and whether the node that holds them goes: the theme's rule when its
+/// variables all went, and then each at-rule around it, as Tailwind removes them.
+priv fn transform_list(nodes: Vec<tailwind.Node>, mut o: Opt, theme: tailwind.Theme, ctx: Ctx, depth: u64, owner: Owner) -> (Vec<tailwind.Node>, bool) {
+    let out: Vec<tailwind.Node> = []
+    let slot = for n in nodes { if tailwind.is_theme_slot(n) { break true } } else { false }
+    let c = Ctx { theme: ctx.theme || slot, keyframes: ctx.keyframes, supports_color_mix: ctx.supports_color_mix }
+    for n in nodes {
+        match n {
+            .Decl { property, value, important } => {
+                if property == "--tw-sort" { continue }
+                if c.theme && property.starts_with("--") && !c.keyframes {
+                    if value == "initial" { continue }
+                    let seen: Vec<str> = []
+                    if !is_used(property, theme, o.usage, mut seen) { continue }
+                }
+                if o.polyfills.color_mix && !c.supports_color_mix && !c.keyframes && value.contains("color-mix(") {
+                    if color_mix_fallback(value, theme) is .Some(fallback) {
+                        out.push(tailwind.Node.Decl { property: property.clone(), value: fallback, important })
+                        out.push(tailwind.rule("@supports (color: color-mix(in lab, red, red))", [n.clone()]))
+                        continue
+                    }
+                }
+                out.push(n.clone())
+            },
+            .Comment { .. } => { if !tailwind.is_theme_slot(n) { out.push(n.clone()) } },
+            .Rule { selector, nodes: children } => {
+                let (kids, gone) = transform_list(children, mut o, theme, c, depth + 1, .Rule)
+                if gone {
+                    if owner == .AtRule { return ([], true) }
+                    continue
+                }
+                if !kids.is_empty() { out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: kids }) }
+            },
+            .AtRule { name, params, nodes: children } => {
+                if name == "@property" && depth == 0 {
+                    if o.seen_properties.contains(params) { continue }
+                    o.seen_properties.push(params.clone())
+                    if o.polyfills.at_property {
+                        let initial = "initial"
+                        let inherits = false
+                        for p in children {
+                            if p is .Decl { property: pp, value: pv, .. } {
+                                if pp == "initial-value" { initial = pv.clone() } else if pp == "inherits" { inherits = pv == "true" }
+                            }
+                        }
+                        let fallback = tailwind.decl(params, initial)
+                        if inherits { o.root_fallbacks.push(fallback) } else { o.universal_fallbacks.push(fallback) }
+                    }
+                    let (kids, _) = transform_list(children, mut o, theme, c, depth + 1, .AtRule)
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: kids })
+                    continue
+                }
+                if name == "@keyframes" && c.theme && !o.usage.animations.contains(params) { continue }
+                let inner = Ctx { theme: c.theme, keyframes: c.keyframes || name == "@keyframes", supports_color_mix: c.supports_color_mix || (name == "@supports" && params.contains("color-mix(")) }
+                let (kids, gone) = transform_list(children, mut o, theme, inner, depth + 1, .AtRule)
+                if gone {
+                    if owner == .AtRule { return ([], true) }
+                    continue
+                }
+                if !kids.is_empty() || name == "@layer" || name == "@charset" || name == "@custom-media" || name == "@namespace" || name == "@import" || name == "@apply" {
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: kids })
+                }
+            },
+            .AtRoot { nodes: children } => {
+                for child in children {
+                    let (kids, _) = transform_list([child.clone()], mut o, theme, c, 0, .Root)
+                    for k in kids { o.at_roots.push(k.clone()) }
+                }
+            },
+            .Context { source, nodes: children } => {
+                // what's only for reference isn't written out
+                if source == tailwind.reference_source() { continue }
+                if source == tailwind.theme_source() {
+                    let (kids, _) = transform_list(children, mut o, theme, Ctx { theme: true, keyframes: c.keyframes, supports_color_mix: c.supports_color_mix }, depth, owner)
+                    for k in kids { out.push(k.clone()) }
+                    continue
+                }
+                let (kids, gone) = transform_list(children, mut o, theme, c, depth, owner)
+                if gone { return ([], true) }
+                if !kids.is_empty() { out.push(tailwind.Node.Context { source: source.clone(), nodes: kids }) }
+            },
+        }
+    }
+    (out, slot && out.is_empty())
+}
+
+/// `value` for browsers without `color-mix(…)` of theme colors: the colors inlined and mixed in
+/// sRGB, or the first color when one can't be inlined. `.None` when it needs none.
+priv fn color_mix_fallback(value: str, theme: tailwind.Theme) -> Option<str> {
+    let needed = false
+    let nodes = mix_nodes(tailwind.parse_value(value), theme, mut needed)
+    if !needed { return .None }
+    .Some(tailwind.value_to_css(nodes))
+}
+
+priv fn mix_nodes(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, mut needed: bool) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        let .Function { value: name, nodes: args } = n else { out.push(n.clone()); continue }
+        if name != "color-mix" { out.push(tailwind.Value.Function { value: name.clone(), nodes: mix_nodes(args, theme, mut needed) }); continue }
+        let text = tailwind.value_to_css(args)
+        let trimmed = std.text.trim_start(text)
+        if !(trimmed.starts_with("in ") || trimmed.starts_with("in\t") || trimmed.starts_with("in\n")) {
+            out.push(n.clone())
+            continue
+        }
+        let unresolvable = false
+        let current = false
+        let here = false
+        let inlined = inline_colors(args, theme, mut unresolvable, mut current, mut here)
+        if here { needed = true }
+        if unresolvable || current {
+            // the first color: what follows the first comma
+            let sep = for i in 0..inlined.len() { if inlined[i] is .Separator { value } && value.trim().contains(",") { break i } } else { std.u64.MAX }
+            if sep == std.u64.MAX || sep + 1 >= inlined.len() { out.push(tailwind.Value.Function { value: name.clone(), nodes: inlined }); continue }
+            // Tailwind's walk goes on into the color it replaced the mix with
+            for m in mix_nodes([inlined[sep + 1].clone()], theme, mut needed) { out.push(m.clone()) }
+            continue
+        }
+        // Tailwind's flag is the declaration's: once one mix needs a fallback, each one after does
+        if needed {
+            // the color space follows `in`
+            let first: u64 = 0
+            while first < inlined.len() && inlined[first] is .Separator { .. } { first += 1 }
+            let at = first + 2
+            if at < inlined.len() && inlined[at] is .Word { value } && (value == "oklab" || value == "oklch" || value == "lab" || value == "lch") {
+                inlined[at] = tailwind.Value.Word { value: "srgb" }
+            }
+        }
+        out.push(tailwind.Value.Function { value: name.clone(), nodes: inlined })
+    }
+    out
+}
+
+/// `nodes` with each `var(…)` of a theme color replaced by the color.
+priv fn inline_colors(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, mut unresolvable: bool, mut current: bool, mut needed: bool) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        match n {
+            .Word { value } => {
+                if std.text.ascii_lower_str(value) == "currentcolor" { current = true; needed = true }
+                out.push(n.clone())
+            },
+            .Function { value: name, nodes: args } => {
+                if name != "var" { out.push(tailwind.Value.Function { value: name.clone(), nodes: inline_colors(args, theme, mut unresolvable, mut current, mut needed) }); continue }
+                let node = n.clone()
+                let seen: Vec<str> = []
+                let done = false
+                while !done {
+                    let .Function { value: fname, nodes: fargs } = node else { break }
+                    if fname != "var" || fargs.is_empty() { break }
+                    let .Word { value: var_name } = fargs[0] else { break }
+                    if seen.contains(var_name) { unresolvable = true; node = n.clone(); break }
+                    seen.push(var_name.clone())
+                    needed = true
+                    let .Some(color) = theme.resolve_value(.None, [var_name.clone()]) else { unresolvable = true; node = n.clone(); break }
+                    if std.text.ascii_lower_str(color) == "currentcolor" { current = true; node = n.clone(); break }
+                    if color.starts_with("var(") {
+                        let parsed = tailwind.parse_value(color)
+                        if parsed.is_empty() { break }
+                        node = parsed[0].clone()
+                    } else {
+                        node = tailwind.Value.Word { value: color.clone() }
+                        done = true
+                    }
+                }
+                out.push(node)
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}

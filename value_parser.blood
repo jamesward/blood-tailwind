@@ -1,0 +1,160 @@
+/// Tailwind's value parser (`value-parser.ts`): a CSS value as words, separators and functions.
+namespace tailwind
+
+/// A part of a CSS value.
+pub enum tailwind.Value {
+    /// `red`, `1px`, `/`
+    Word { value: str },
+    /// `name(nodes)`; an unnamed one is `(nodes)`.
+    Function { value: str, nodes: Vec<tailwind.Value> },
+    /// Runs of `:`, `,`, `=`, `>`, `<`, spaces, tabs and newlines.
+    Separator { value: str },
+}
+
+/// The value as CSS.
+pub fn tailwind.value_to_css(nodes: Vec<tailwind.Value>) -> str {
+    let out = ""
+    for n in nodes {
+        match n {
+            .Word { value } => out.push(value),
+            .Separator { value } => out.push(value),
+            .Function { value, nodes: args } => out.push("${value}(${tailwind.value_to_css(args)})"),
+        }
+    }
+    out
+}
+
+priv struct Open {
+    name: str
+    nodes: Vec<tailwind.Value>
+}
+
+priv fn is_separator(c: u8) -> bool { c == ':' || c == ',' || c == '=' || c == '>' || c == '<' || c == '\n' || c == ' ' || c == '\t' }
+
+/// `input` as value nodes.
+pub fn tailwind.parse_value(raw: str) -> Vec<tailwind.Value> {
+    let input = raw.replace("\r\n", "\n")
+    let ast: Vec<tailwind.Value> = []
+    let stack: Vec<Open> = []
+    let buffer = std.bytes.Bytes.new()
+    let n = input.len()
+    let i: u64 = 0
+    while i < n {
+        let c = input.byte(i)
+        if c == '\\' {
+            buffer.push_byte(c)
+            if i + 1 < n { buffer.push_byte(input.byte(i + 1)) }
+            i += 2
+            continue
+        }
+        if c == '/' {
+            flush(mut buffer, mut stack, mut ast)
+            add(mut stack, mut ast, tailwind.Value.Word { value: "/" })
+            i += 1
+            continue
+        }
+        if is_separator(c) {
+            flush(mut buffer, mut stack, mut ast)
+            let end = i + 1
+            while end < n && is_separator(input.byte(end)) { end += 1 }
+            add(mut stack, mut ast, tailwind.Value.Separator { value: input[i..end].clone() })
+            i = end
+            continue
+        }
+        if c == '\'' || c == '"' {
+            let start = i
+            let j = i + 1
+            while j < n {
+                let p = input.byte(j)
+                if p == '\\' { j += 1 } else if p == c { i = j; break }
+                j += 1
+            }
+            buffer.push_str(input[start..i + 1])
+            i += 1
+            continue
+        }
+        if c == '(' {
+            stack.push(Open { name: buffer.to_str() ?? "", nodes: [] })
+            buffer.clear()
+            i += 1
+            continue
+        }
+        if c == ')' {
+            if !stack.is_empty() {
+                let top = stack.len() - 1
+                if !buffer.is_empty() { stack[top].nodes.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
+                buffer.clear()
+                let open = stack.pop() catch { NotFound {} => Open { name: "", nodes: [] } }
+                add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
+            } else {
+                buffer.clear()
+            }
+            i += 1
+            continue
+        }
+        buffer.push_byte(c)
+        i += 1
+    }
+    // unclosed functions stand where they were opened, as Tailwind's do
+    while !stack.is_empty() {
+        let open = stack.pop() catch { NotFound {} => break }
+        add(mut stack, mut ast, tailwind.Value.Function { value: open.name, nodes: open.nodes })
+    }
+    if !buffer.is_empty() { ast.push(tailwind.Value.Word { value: buffer.to_str() ?? "" }) }
+    ast
+}
+
+priv fn flush(mut buffer: std.bytes.Bytes, mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>) {
+    if buffer.is_empty() { return }
+    add(mut stack, mut ast, tailwind.Value.Word { value: buffer.to_str() ?? "" })
+    buffer.clear()
+}
+
+priv fn add(mut stack: Vec<Open>, mut ast: Vec<tailwind.Value>, move node: tailwind.Value) {
+    if stack.is_empty() { ast.push(move node); return }
+    let top = stack.len() - 1
+    stack[top].nodes.push(move node)
+}
+
+/// `input` split at `separator` where it isn't in brackets, parentheses, braces or a string.
+pub fn tailwind.segment(input: str, separator: u8) -> Vec<str> {
+    let parts: Vec<str> = []
+    let closing = std.bytes.Bytes.new()
+    let last: u64 = 0
+    let n = input.len()
+    let i: u64 = 0
+    while i < n {
+        let c = input.byte(i)
+        if closing.is_empty() && c == separator {
+            parts.push(input[last..i].clone())
+            last = i + 1
+            i += 1
+            continue
+        }
+        if c == '\\' { i += 2; continue }
+        if c == '\'' || c == '"' {
+            i += 1
+            while i < n {
+                let p = input.byte(i)
+                if p == '\\' { i += 2; continue }
+                if p == c { break }
+                i += 1
+            }
+        } else if c == '(' {
+            closing.push_byte(')')
+        } else if c == '[' {
+            closing.push_byte(']')
+        } else if c == '{' {
+            closing.push_byte('}')
+        } else if c == ')' || c == ']' || c == '}' {
+            if !closing.is_empty() && closing.view_of()[closing.len() - 1] == c {
+                let keep = closing.view_of()[0..closing.len() - 1].to_vec()
+                closing.clear()
+                closing.push_bytes(keep)
+            }
+        }
+        i += 1
+    }
+    parts.push(input[std.num.min(last, n)..n].clone())
+    parts
+}

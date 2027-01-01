@@ -1,0 +1,11 @@
+namespace tailwind
+
+test "suggest: the nearest classes that are, for one that isn't" {
+    let ds = tailwind.DEFAULT.ds
+    assert tailwind.why_not("bg-red-955", ds) == "`bg-red-955` isn't a Tailwind class: `bg` takes no value `red-955` (did you mean bg-red-950, bg-red-50, bg-red-900?)"
+    assert tailwind.why_not("hovr:flex", ds) == "`hovr:flex` isn't a Tailwind class: there's no variant `hovr` (did you mean hover:flex?)"
+    assert tailwind.why_not("md:flx", ds) == "`md:flx` isn't a Tailwind class: there's no utility `flx` (did you mean md:flex?)"
+    assert tailwind.why_not("p-3.3", ds).starts_with("`p-3.3` isn't a Tailwind class: `p` takes no value `3.3` (did you mean p-3.5, p-3.25")
+    assert tailwind.why_not("text-gren-500/50", ds).contains("(did you mean text-green-500/50")
+    assert tailwind.why_not("shadw-lg!", ds) == "`shadw-lg!` isn't a Tailwind class: there's no utility `shadw-lg` (did you mean shadow-lg!?)"
+}

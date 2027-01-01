@@ -1,0 +1,238 @@
+/// `@apply` (`apply.ts`): a rule, or an `@utility`, holding the CSS of utilities.
+namespace tailwind
+
+/// `ast` with each `@apply` replaced by the declarations of its classes. The `@utility` rules
+/// with `@apply` in them go first, in the order they depend on each other, and the design system
+/// gets their bodies, so that applying or using one of them gives the utilities it applies.
+pub fn tailwind.substitute_at_apply(ast: Vec<tailwind.Node>, mut ds: tailwind.DesignSystem) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    apply_check_keyframes(ast)?
+    // the `@utility` rules, by index, and which roots each one's `@apply`s use
+    let utilities: Vec<u64> = []
+    let deps: Vec<Vec<str>> = []
+    for i in 0..ast.len() {
+        let .AtRule { name, nodes, .. } = ast[i] else { continue }
+        if name != "@utility" { continue }
+        utilities.push(i)
+        let roots: Vec<str> = []
+        apply_roots(nodes, ds, mut roots)
+        deps.push(roots)
+    }
+    // in the order they depend on each other
+    let sorted: Vec<u64> = []
+    let seen: Vec<u64> = []
+    for k in 0..utilities.len() {
+        let .AtRule { nodes: body, .. } = ast[utilities[k]] else { continue }
+        if !apply_has_apply(body) { continue }
+        let path: Vec<u64> = []
+        apply_visit(k, ast, utilities, deps, ds, mut seen, mut sorted, mut path)?
+    }
+    let out = ast.clone()
+    for k in sorted {
+        let i = utilities[k]
+        let .AtRule { name, params, nodes } = out[i] else { continue }
+        let expanded = apply_expand(nodes, ds)?
+        let name_text = tailwind.unescape(params)
+        let functional = name_text.ends_with("-*")
+        let root = if functional { name_text[0..name_text.len() - 2].clone() } else { name_text.clone() }
+        // which definition of the root this is
+        let occurrence: u64 = 0
+        for earlier in 0..k {
+            let .AtRule { params: p, .. } = out[utilities[earlier]] else { continue }
+            if tailwind.unescape(p) == name_text { occurrence += 1 }
+        }
+        ds.set_css_utility_nodes(root, if functional { .Functional } else { .Static }, occurrence, expanded)
+        out[i] = tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: expanded }
+    }
+    // then everywhere else
+    let done: Vec<tailwind.Node> = []
+    for i in 0..out.len() {
+        if utilities.contains(i) { done.push(out[i].clone()); continue }
+        for n in apply_expand([out[i].clone()], ds)? { done.push(n.clone()) }
+    }
+    done
+}
+
+priv fn apply_check_keyframes(nodes: Vec<tailwind.Node>) fails { tailwind.BadCss } {
+    for n in nodes {
+        match n {
+            .AtRule { name, nodes: c, .. } => {
+                if name == "@keyframes" {
+                    if apply_has_apply(c) { fail tailwind.BadCss { reason: "You cannot use `@apply` inside `@keyframes`." } }
+                    continue
+                }
+                apply_check_keyframes(c)?
+            },
+            .Rule { nodes: c, .. } => apply_check_keyframes(c)?,
+            .Context { nodes: c, .. } => apply_check_keyframes(c)?,
+            _ => {},
+        }
+    }
+}
+
+priv fn apply_has_apply(nodes: Vec<tailwind.Node>) -> bool {
+    for n in nodes {
+        match n {
+            .AtRule { name, nodes: c, .. } => { if name == "@apply" || apply_has_apply(c) { return true } },
+            .Rule { nodes: c, .. } => { if apply_has_apply(c) { return true } },
+            .Context { nodes: c, .. } => { if apply_has_apply(c) { return true } },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// The roots of the utilities the `@apply`s in `nodes` use.
+priv fn apply_roots(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem, mut roots: Vec<str>) {
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@apply" {
+                    for candidate in apply_words(params) {
+                        for parsed in tailwind.parse_candidate(candidate, ds) {
+                            let root = match parsed.base { .Static { root } => root.clone(), .Functional { root, .. } => root.clone(), .Arbitrary { .. } => "" }
+                            if !root.is_empty() && !roots.contains(root) { roots.push(root) }
+                        }
+                    }
+                }
+                apply_roots(c, ds, mut roots)
+            },
+            .Rule { nodes: c, .. } => apply_roots(c, ds, mut roots),
+            .Context { nodes: c, .. } => apply_roots(c, ds, mut roots),
+            _ => {},
+        }
+    }
+}
+
+priv fn apply_words(params: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in params.split("\n") {
+        for w in line.split(" ") {
+            for t in w.split("\t") { if !t.is_empty() { out.push(t.clone()) } }
+        }
+    }
+    out
+}
+
+/// The root an `@utility` rule defines: `tab` for `tab-*`.
+priv fn apply_utility_root(node: tailwind.Node) -> str {
+    let .AtRule { params, .. } = node else { return "" }
+    if params.ends_with("-*") { params[0..params.len() - 2].clone() } else { params.clone() }
+}
+
+/// Utility `k` after those it depends on (Tailwind's `visit`).
+priv fn apply_visit(k: u64, ast: Vec<tailwind.Node>, utilities: Vec<u64>, deps: Vec<Vec<str>>, ds: tailwind.DesignSystem, mut seen: Vec<u64>, mut sorted: Vec<u64>, mut path: Vec<u64>) fails { tailwind.BadCss } {
+    if seen.contains(k) { return }
+    if path.contains(k) {
+        let at = for j in 0..path.len() { if path[j] == k { break j } } else { 0 }
+        let next = path[(at + 1) % path.len()]
+        let node = ast[utilities[k]]
+        let next_node = ast[utilities[next]]
+        let next_root = apply_utility_root(next_node)
+        let .AtRule { nodes: body, .. } = node else { return }
+        for candidate in apply_candidates(body) {
+            for parsed in tailwind.parse_candidate(candidate, ds) {
+                let root = match parsed.base { .Static { root } => root.clone(), .Functional { root, .. } => root.clone(), .Arbitrary { .. } => "" }
+                if root == next_root { fail tailwind.BadCss { reason: "You cannot `@apply` the `${candidate}` utility here because it creates a circular dependency." } }
+            }
+        }
+        fail tailwind.BadCss { reason: "Circular dependency detected:\n\n${tailwind.to_css([node.clone()])}\nRelies on:\n\n${tailwind.to_css([next_node.clone()])}" }
+    }
+    path.push(k)
+    for dep in deps[k] {
+        for j in 0..utilities.len() {
+            if apply_utility_root(ast[utilities[j]]) != dep { continue }
+            apply_visit(j, ast, utilities, deps, ds, mut seen, mut sorted, mut path)?
+        }
+    }
+    let _ = path.pop() ?? 0
+    seen.push(k)
+    sorted.push(k)
+}
+
+/// The classes of the `@apply`s in `nodes`.
+priv fn apply_candidates(nodes: Vec<tailwind.Node>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@apply" { for w in apply_words(params) { out.push(w.clone()) } }
+                for w in apply_candidates(c) { out.push(w.clone()) }
+            },
+            .Rule { nodes: c, .. } => { for w in apply_candidates(c) { out.push(w.clone()) } },
+            _ => {},
+        }
+    }
+    out
+}
+
+/// `nodes` with each `@apply` in them replaced by its classes' declarations (and their nested
+/// rules), in Tailwind's order of those classes. `@keyframes` are left as they are.
+priv fn apply_expand(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> Vec<tailwind.Node> fails { tailwind.BadCss } {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .AtRule { name, params, nodes: c } => {
+                if name == "@keyframes" { out.push(n.clone()); continue }
+                if name != "@apply" {
+                    out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: apply_expand(c, ds)? })
+                    continue
+                }
+                let candidates: Vec<str> = []
+                let dashed: Vec<str> = []
+                for w in apply_words(params) {
+                    if w.starts_with("--") { dashed.push(w.clone()) } else if !candidates.contains(w) { candidates.push(w.clone()) }
+                }
+                if !dashed.is_empty() {
+                    // mixins: `@apply --name`, left for later
+                    if candidates.is_empty() { out.push(n.clone()); continue }
+                    fail tailwind.BadCss { reason: "You cannot use `@apply` with both mixins and utilities. Please move `@apply ${std.text.join(dashed, " ")}` into a separate rule." }
+                }
+                if !c.is_empty() && !candidates.is_empty() { fail tailwind.BadCss { reason: "The rule `@apply ${std.text.join(candidates, " ")}` must not have a body." } }
+                let (compiled, invalid) = tailwind.compile_candidates_with(candidates, ds, false)
+                if !invalid.is_empty() { fail tailwind.BadCss { reason: apply_error(invalid[0], ds) } }
+                for r in compiled {
+                    match r {
+                        .Rule { nodes: kids, .. } => { for k in kids { out.push(k.clone()) } },
+                        other => out.push(other.clone()),
+                    }
+                }
+            },
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: apply_expand(c, ds)? }),
+            .Context { source, nodes: c } => out.push(tailwind.Node.Context { source: source.clone(), nodes: apply_expand(c, ds)? }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// Why `@apply` can't apply `candidate`, as Tailwind says it.
+priv fn apply_error(candidate: str, ds: tailwind.DesignSystem) -> str {
+    if ds.ignored.contains(candidate) {
+        return "Cannot apply utility class `${candidate}` because it has been explicitly disabled: https://tailwindcss.com/docs/detecting-classes-in-source-files#explicitly-excluding-classes"
+    }
+    let parts = tailwind.segment(candidate, ':')
+    if parts.len() > 1 {
+        let utility = parts[parts.len() - 1].clone()
+        let (u, _) = tailwind.compile_candidates([utility], ds)
+        if !u.is_empty() {
+            let unknown: Vec<str> = []
+            for i in 0..parts.len() - 1 {
+                let (v, _) = tailwind.compile_candidates(["${parts[i]}:[--tw-variant-check:1]"], ds)
+                if v.is_empty() { unknown.push("`${parts[i]}`") }
+            }
+            if unknown.len() == 1 { return "Cannot apply utility class `${candidate}` because the ${unknown[0]} variant does not exist." }
+            if unknown.len() > 1 { return "Cannot apply utility class `${candidate}` because the ${apply_list(unknown)} variants do not exist." }
+        }
+    }
+    if ds.theme.values.is_empty() {
+        return "Cannot apply unknown utility class `${candidate}`. Are you using CSS modules or similar and missing `@reference`? https://tailwindcss.com/docs/functions-and-directives#reference-directive"
+    }
+    "Cannot apply unknown utility class `${candidate}`"
+}
+
+/// `a`, `a and b`, `a, b, and c`: `Intl.ListFormat`'s English conjunction.
+priv fn apply_list(items: Vec<str>) -> str {
+    if items.len() == 2 { return "${items[0]} and ${items[1]}" }
+    let head = std.text.join(items.slice(0, items.len() - 1), ", ")
+    "${head}, and ${items[items.len() - 1]}"
+}

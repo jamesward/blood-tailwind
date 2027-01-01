@@ -1,0 +1,395 @@
+/// Classes to CSS (`compile.ts`, `index.ts`, `css-functions.ts`, `ast.ts`'s `optimizeAst`): a
+/// stylesheet read once, then the CSS of the classes it's built with.
+namespace tailwind
+
+// ---- candidates ----
+
+/// A compiled rule, and what it sorts by.
+priv struct Rule {
+    node: tailwind.Node
+    /// The property order of each property it sets, lowest first.
+    order: Vec<u64>
+    count: u64
+    variants: Vec<tailwind.Variant>
+    raw: str
+}
+
+/// Each class of `raws` that the design system has, compiled and sorted; and those it hasn't.
+pub fn tailwind.compile_candidates(raws: Vec<str>, ds: tailwind.DesignSystem) -> (Vec<tailwind.Node>, Vec<str>) {
+    tailwind.compile_candidates_with(raws, ds, true)
+}
+
+/// `compile_candidates`; `respect_important` false ignores the design system's `important`, as
+/// `@apply` does.
+pub fn tailwind.compile_candidates_with(raws: Vec<str>, ds: tailwind.DesignSystem, respect_important: bool) -> (Vec<tailwind.Node>, Vec<str>) {
+    let rules: Vec<Rule> = []
+    let invalid: Vec<str> = []
+    for raw in raws {
+        let found = false
+        if ds.ignored.contains(raw) { invalid.push(raw.clone()); continue }
+        for c in tailwind.parse_candidate(raw, ds) {
+            for r in compile_ast_nodes(c, ds, respect_important) {
+                found = true
+                rules.push(r.clone())
+            }
+        }
+        if !found { invalid.push(raw.clone()) }
+    }
+    // the variants in order, each by its place among those used
+    let used: Vec<tailwind.Variant> = []
+    let keys: Vec<str> = []
+    for r in rules {
+        for v in r.variants {
+            let k = tailwind.variant_key(v)
+            if !keys.contains(k) { keys.push(k); used.push(v.clone()) }
+        }
+    }
+    used.sort_by() { a, z => tailwind.compare_variants(a, z, ds) }
+    let rank: Map<str, u64> = Map.new()
+    // variants that sort alike share a place
+    let place: u64 = 0
+    for i in 0..used.len() {
+        if i > 0 && tailwind.compare_variants(used[i - 1], used[i], ds) != .Equal { place += 1 }
+        rank.insert(tailwind.variant_key(used[i]), place)
+    }
+    rules.sort_by() { a, z => compare_rules(a, z, rank) }
+    ([r.node.clone() for r in rules], invalid)
+}
+
+priv fn compare_rules(a: Rule, z: Rule, rank: Map<str, u64>) -> Ordering {
+    let av = ranks(a.variants, rank)
+    let zv = ranks(z.variants, rank)
+    // the variants as a bit set: the highest bit that differs decides
+    let i: u64 = 0
+    while i < av.len() && i < zv.len() {
+        if av[i] != zv[i] { return if av[i] < zv[i] { .Less } else { .Greater } }
+        i += 1
+    }
+    if av.len() != zv.len() { return if av.len() < zv.len() { .Less } else { .Greater } }
+    let o: u64 = 0
+    while o < a.order.len() && o < z.order.len() && a.order[o] == z.order[o] { o += 1 }
+    let ao = if o < a.order.len() { a.order[o] } else { std.u64.MAX }
+    let zo = if o < z.order.len() { z.order[o] } else { std.u64.MAX }
+    if ao != zo { return if ao < zo { .Less } else { .Greater } }
+    if a.count != z.count { return if a.count > z.count { .Less } else { .Greater } }
+    tailwind.compare_alphanumeric(a.raw, z.raw)
+}
+
+/// The ranks of `variants`, highest first.
+priv fn ranks(variants: Vec<tailwind.Variant>, rank: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for v in variants {
+        let r = rank.lookup(tailwind.variant_key(v)) ?? 0
+        if !out.contains(r) { out.push(r) }
+    }
+    out.sort_by() { a, z => if a > z { .Less } else if a < z { .Greater } else { .Equal } }
+    out
+}
+
+/// Strings in order, numbers in them as numbers: `p-2` before `p-10`.
+pub fn tailwind.compare_alphanumeric(a: str, z: str) -> Ordering {
+    let n = std.num.min(a.len(), z.len())
+    let i: u64 = 0
+    while i < n {
+        let ac = a.byte(i)
+        let zc = z.byte(i)
+        if is_digit(ac) && is_digit(zc) {
+            let ae = i + 1
+            while ae < a.len() && is_digit(a.byte(ae)) { ae += 1 }
+            let ze = i + 1
+            while ze < z.len() && is_digit(z.byte(ze)) { ze += 1 }
+            let an = a[i..ae]
+            let zn = z[i..ze]
+            let x = std.num.parse_f64(an) ?? 0.0
+            let y = std.num.parse_f64(zn) ?? 0.0
+            if x != y { return if x < y { .Less } else { .Greater } }
+            if an < zn { return .Less }
+            if an > zn { return .Greater }
+            i += 1
+            continue
+        }
+        if ac != zc { return if ac < zc { .Less } else { .Greater } }
+        i += 1
+    }
+    if a.len() == z.len() { .Equal } else if a.len() < z.len() { .Less } else { .Greater }
+}
+
+
+/// The rules of candidate `c`: one for each of its utilities that compiles.
+priv fn compile_ast_nodes(c: tailwind.Candidate, ds: tailwind.DesignSystem, respect_important: bool) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    let selector = ".${tailwind.escape(c.raw)}"
+    for nodes in compile_base(c, ds) {
+        let (order, count) = property_sort(nodes, ds)
+        let body = if c.important || (ds.important && respect_important) { important(nodes) } else { nodes.clone() }
+        let node = tailwind.Node.Rule { selector: selector.clone(), nodes: body }
+        let ok = for v in c.variants {
+            match apply_variant(node, v, ds, 0) {
+                .Some(n) => node = n,
+                .None => break false,
+            }
+        } else { true }
+        if !ok { return [] }
+        let subst = substitute_node(node, ds.theme)
+        out.push(Rule { node: subst, order, count, variants: c.variants.clone(), raw: c.raw.clone() })
+    }
+    out
+}
+
+priv fn important(nodes: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Decl { property, value, .. } => out.push(tailwind.Node.Decl { property: property.clone(), value: value.clone(), important: true }),
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: important(c) }),
+            .AtRule { name, params, nodes: c } => out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: important(c) }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// Variant `v` applied to rule `node`, or `.None` when it doesn't apply.
+priv fn apply_variant(node: tailwind.Node, v: tailwind.Variant, ds: tailwind.DesignSystem, depth: u64) -> Option<tailwind.Node> {
+    match v {
+        .Arbitrary { selector, relative } => {
+            if relative && depth == 0 { return .None }
+            let child = tailwind.rule(selector, tailwind.nodes_of(node))
+            // Wrap variant-generated `@scope` rules in a `context` marker, so they are hoisted with
+            // the variant semantics instead of their native CSS nesting semantics. The slotted
+            // content is marked as `user` content, so `@scope` rules defined there keep their
+            // native CSS nesting semantics.
+            if child is .AtRule { name, params, .. } && name == "@scope" {
+                let user = tailwind.Node.Context { source: "user", nodes: tailwind.nodes_of(node) }
+                child = tailwind.Node.Context { source: "variant", nodes: [tailwind.at_rule(name, params, [user])] }
+            }
+            .Some(tailwind.with_nodes(node, [child]))
+        },
+        .Compound { root, variant, .. } => {
+            let .Some(def) = ds.variants.get_view(root) else { return .None }
+            let slot = tailwind.at_rule("@slot", "", [])
+            let .Some(isolated) = apply_variant(slot, variant.get(), ds, depth + 1) else { return .None }
+            let children = tailwind.nodes_of(isolated)
+            if root == "not" && children.len() > 1 { return .None }
+            let applied: Vec<tailwind.Node> = []
+            for child in children {
+                if !(child is .Rule { .. } || child is .AtRule { .. }) { return .None }
+                let .Some(r) = tailwind.apply_def(def, child, v, ds) else { return .None }
+                applied.push(r)
+            }
+            .Some(tailwind.with_nodes(node, fill_slot(applied, tailwind.nodes_of(node))))
+        },
+        _ => {
+            let .Some(def) = ds.variants.get_view(tailwind.variant_root(v)) else { return .None }
+            tailwind.apply_def(def, node, v, ds)
+        },
+    }
+}
+
+/// `nodes` with each empty rule holding `inner`.
+priv fn fill_slot(nodes: Vec<tailwind.Node>, inner: Vec<tailwind.Node>) -> Vec<tailwind.Node> {
+    let out: Vec<tailwind.Node> = []
+    for n in nodes {
+        match n {
+            .Rule { selector, nodes: c } => out.push(tailwind.Node.Rule { selector: selector.clone(), nodes: if c.is_empty() { inner.clone() } else { fill_slot(c, inner) } }),
+            .AtRule { name, params, nodes: c } => out.push(tailwind.Node.AtRule { name: name.clone(), params: params.clone(), nodes: if c.is_empty() { inner.clone() } else { fill_slot(c, inner) } }),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// The nodes of each utility of candidate `c` that compiles: the fallbacks (those taking `any`
+/// of several types) only when no other does.
+priv fn compile_base(c: tailwind.Candidate, ds: tailwind.DesignSystem) -> Vec<Vec<tailwind.Node>> {
+    let (root, kind) = match c.base {
+        .Arbitrary { property, value, modifier } => {
+            let v = value.clone()
+            if modifier.is_some() {
+                let .Some(col) = tailwind.as_color(value, modifier, ds.theme) else { return [] }
+                v = col
+            }
+            return [[tailwind.decl(property, v)]]
+        },
+        .Static { root } => (root.clone(), tailwind.UtilityKind.Static),
+        .Functional { root, .. } => (root.clone(), tailwind.UtilityKind.Functional),
+    }
+    let .Some(utilities) = ds.utilities.get_view(root) else { return [] }
+    let out: Vec<Vec<tailwind.Node>> = []
+    for fallback in [false, true] {
+        for u in utilities {
+            if is_fallback(u) != fallback || u.kind != kind { continue }
+            match tailwind.compile_utility(u, c, ds.theme) {
+                .Skip => {},
+                .Invalid => { if !u.types.is_empty() { return out } },
+                .Nodes { nodes } => out.push(nodes.clone()),
+            }
+        }
+        if !out.is_empty() { return out }
+    }
+    out
+}
+
+priv fn is_fallback(u: tailwind.Utility) -> bool { u.types.len() > 1 && u.types.contains("any") }
+
+/// What rules sort by: the property order of each property set, and how many declarations.
+priv fn property_sort(nodes: Vec<tailwind.Node>, ds: tailwind.DesignSystem) -> (Vec<u64>, u64) {
+    let order: Vec<u64> = []
+    let count: u64 = 0
+    let queue = nodes.clone()
+    let seen_sort = false
+    let i: u64 = 0
+    while i < queue.len() {
+        let n = queue[i].clone()
+        i += 1
+        match n {
+            .Decl { property, value, .. } => {
+                count += 1
+                if seen_sort { continue }
+                if property == "--tw-sort" {
+                    if ds.property_order.lookup(value) is .Some(idx) {
+                        if !order.contains(idx) { order.push(idx) }
+                        seen_sort = true
+                        continue
+                    }
+                }
+                if ds.property_order.lookup(property) is .Some(idx) { if !order.contains(idx) { order.push(idx) } }
+            },
+            .Rule { nodes: children, .. } => { for c in children { queue.push(c.clone()) } },
+            .AtRule { nodes: children, .. } => { for c in children { queue.push(c.clone()) } },
+            _ => {},
+        }
+    }
+    order.sort_by() { a, z => if a < z { .Less } else if a > z { .Greater } else { .Equal } }
+    (order, count)
+}
+
+// ---- functions in values ----
+
+/// `node` with `--spacing(…)` and `--theme(…)` in its values and at-rule params evaluated.
+priv fn substitute_node(node: tailwind.Node, theme: tailwind.Theme) -> tailwind.Node {
+    match node {
+        .Decl { property, value, important } => tailwind.Node.Decl { property: property.clone(), value: substitute_value(value, theme, false), important },
+        .Rule { selector, nodes } => tailwind.Node.Rule { selector: selector.clone(), nodes: [substitute_node(c, theme) for c in nodes] },
+        .AtRule { name, params, nodes } => {
+            let p = if name == "@media" || name == "@custom-media" || name == "@container" || name == "@supports" { substitute_value(params, theme, true) } else { params.clone() }
+            tailwind.Node.AtRule { name: name.clone(), params: p, nodes: [substitute_node(c, theme) for c in nodes] }
+        },
+        .Context { source, nodes } => tailwind.Node.Context { source: source.clone(), nodes: [substitute_node(c, theme) for c in nodes] },
+        other => other.clone(),
+    }
+}
+
+/// Whether `value` calls one of Tailwind's CSS functions: `--spacing(…)`, `--theme(…)`, `theme(…)`, `--alpha(…)`.
+pub fn tailwind.has_css_function(value: str) -> bool { value.contains("--spacing(") || value.contains("theme(") || value.contains("--alpha(") }
+
+/// `value` with Tailwind's CSS functions evaluated; `in_at_rule` inlines theme values.
+pub fn tailwind.substitute_functions(value: str, theme: tailwind.Theme) -> str { substitute_value(value, theme, false) }
+
+priv fn substitute_value(value: str, theme: tailwind.Theme, in_at_rule: bool) -> str {
+    if !tailwind.has_css_function(value) { return value.clone() }
+    tailwind.value_to_css(substitute_nodes(tailwind.parse_value(value), theme, in_at_rule))
+}
+
+priv fn substitute_nodes(nodes: Vec<tailwind.Value>, theme: tailwind.Theme, in_at_rule: bool) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        match n {
+            .Function { value: name, nodes: args } => {
+                if name == "--spacing" || name == "--theme" || name == "theme" || name == "--alpha" {
+                    let parts = [p.trim() for p in tailwind.segment(tailwind.value_to_css(args).trim(), ',')]
+                    let result = css_function(name, parts, theme, in_at_rule)
+                    for r in tailwind.parse_value(result) { out.push(r.clone()) }
+                } else {
+                    out.push(tailwind.Value.Function { value: name.clone(), nodes: substitute_nodes(args, theme, in_at_rule) })
+                }
+            },
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+priv fn css_function(name: str, args: Vec<str>, theme: tailwind.Theme, in_at_rule: bool) -> str {
+    match name {
+        "--spacing" => {
+            let value = if args.is_empty() { "" } else { args[0].clone() }
+            let multiplier = theme.resolve(.None, ["--spacing"]) ?? "var(--spacing)"
+            if tailwind.dimension(value) is .Some((d, _)) {
+                if d == 0.0 { return "0px" }
+                if d == 1.0 { return multiplier }
+            }
+            "calc(${multiplier} * ${value})"
+        },
+        "--alpha" => {
+            let parts = if args.is_empty() { [] } else { tailwind.segment(args[0], '/') }
+            if parts.len() != 2 { return std.text.join(args, ", ") }
+            tailwind.with_alpha(parts[0].trim(), parts[1].trim())
+        },
+        // the legacy `theme(…)`: always inline, its fallbacks when the theme has no value
+        "theme" => {
+            let path = if args.is_empty() { "" } else { unquote(args[0]) }
+            resolve_theme_value(path, theme, true) ?? std.text.join(args.slice(std.num.min(1, args.len()), args.len()), ", ")
+        },
+        _ => {
+            let path = if args.is_empty() { "" } else { args[0].clone() }
+            let inline = in_at_rule
+            if path.ends_with(" inline") { inline = true; path = path[0..path.len() - 7].clone() }
+            let fallback = std.text.join(args.slice(std.num.min(1, args.len()), args.len()), ", ")
+            let resolved = resolve_theme_value(path, theme, inline)
+            let .Some(r) = resolved else { return fallback }
+            if fallback.is_empty() || fallback == "initial" { return r }
+            if r == "initial" { return fallback }
+            // the fallback goes into the `var(…)` the value is, when it has none of its own
+            if r.starts_with("var(") || r.starts_with("theme(") || r.starts_with("--theme(") {
+                return tailwind.value_to_css(inject_fallback(tailwind.parse_value(r), fallback))
+            }
+            r
+        },
+    }
+}
+
+/// `s` without the quotes around it: Tailwind's `eventuallyUnquote`.
+priv fn unquote(s: str) -> str {
+    if s.len() < 2 { return s.clone() }
+    let q = s.byte(0)
+    if (q != '"' && q != '\'') || s.byte(s.len() - 1) != q { return s.clone() }
+    s[1..s.len() - 1].clone()
+}
+
+priv fn resolve_theme_value(path: str, theme: tailwind.Theme, inline: bool) -> Option<str> {
+    let p = path.clone()
+    let modifier: Option<str> = .None
+    let slash = p.rfind("/") catch { NotFound {} => std.u64.MAX }
+    if slash != std.u64.MAX {
+        modifier = .Some(p[slash + 1..p.len()].trim())
+        p = p[0..slash].trim()
+    }
+    let .Some(v) = theme.resolve_inline(.None, [p], inline) else { return .None }
+    match modifier { .Some(m) => .Some(tailwind.with_alpha(v, m)), .None => .Some(v) }
+}
+
+/// `nodes` with `fallback` the fallback of each `var(…)`, `theme(…)` and `--theme(…)` without one,
+/// or in place of an `initial` one: Tailwind's `injectFallbackForInitialFallback`.
+priv fn inject_fallback(nodes: Vec<tailwind.Value>, fallback: str) -> Vec<tailwind.Value> {
+    let out: Vec<tailwind.Value> = []
+    for n in nodes {
+        let .Function { value, nodes: args } = n else { out.push(n.clone()); continue }
+        let inner = inject_fallback(args, fallback)
+        if value == "var" || value == "theme" || value == "--theme" {
+            if inner.len() == 1 {
+                inner.push(tailwind.Value.Word { value: ", ${fallback}" })
+            } else if !inner.is_empty() {
+                let last = inner.len() - 1
+                if inner[last] is .Word { value: w } && w == "initial" { inner[last] = tailwind.Value.Word { value: fallback.clone() } }
+            }
+        }
+        out.push(tailwind.Value.Function { value: value.clone(), nodes: inner })
+    }
+    out
+}
+
+/// `params` of at-rule `name` with Tailwind's CSS functions evaluated, theme values inlined.
+pub fn tailwind.substitute_at_rule_params(name: str, params: str, theme: tailwind.Theme) -> str {
+    if name == "@media" || name == "@custom-media" || name == "@container" || name == "@supports" { substitute_value(params, theme, true) } else { params.clone() }
+}

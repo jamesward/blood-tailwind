@@ -1,0 +1,279 @@
+/// Classes as Tailwind reads them (`candidate.ts`): variants, then a utility, with its value,
+/// modifier and `!`.
+namespace tailwind
+
+/// A utility's value: `red-500` in `bg-red-500`, `[#0088cc]` in `bg-[#0088cc]`.
+pub enum tailwind.UtilityValue {
+    /// `bg-[color:var(--x)]`: its `data_type` is `color`.
+    Arbitrary { data_type: Option<str>, value: str },
+    /// `w-1/2` is `1` with the `fraction` `1/2`.
+    Named { value: str, fraction: Option<str> },
+}
+
+/// What follows a `/`: `50` in `bg-red-500/50`, `[50%]` in `bg-red-500/[50%]`.
+pub enum tailwind.Modifier {
+    Arbitrary { value: str },
+    Named { value: str },
+}
+
+/// A functional variant's value: `md` in `max-md`, `[open]` in `data-[open]`.
+pub enum tailwind.VariantValue {
+    Arbitrary { value: str },
+    Named { value: str },
+}
+
+/// A variant of a class.
+pub enum tailwind.Variant {
+    /// `[&_p]`: a selector or at-rule of its own. `relative` when it starts with `>`, `+` or `~`.
+    Arbitrary { selector: str, relative: bool },
+    /// `hover`
+    Static { root: str },
+    /// `aria-disabled`, `data-[open]`, `@container/name`
+    Functional { root: str, value: Option<tailwind.VariantValue>, modifier: Option<tailwind.Modifier> },
+    /// `group-hover`, `not-first`, `has-[&_p]`: a variant of another variant.
+    Compound { root: str, modifier: Option<tailwind.Modifier>, variant: Box<tailwind.Variant> },
+}
+
+/// A class's utility.
+pub enum tailwind.Base {
+    /// `[color:red]`
+    Arbitrary { property: str, value: str, modifier: Option<tailwind.Modifier> },
+    /// `underline`
+    Static { root: str },
+    /// `bg-red-500`, `bg-[#0088cc]`, `w-1/2`
+    Functional { root: str, value: Option<tailwind.UtilityValue>, modifier: Option<tailwind.Modifier> },
+}
+
+/// A class, read: its variants innermost first (`hover` in `md:hover:flex` comes first).
+pub struct tailwind.Candidate {
+    pub base: tailwind.Base
+    pub variants: Vec<tailwind.Variant>
+    pub important: bool
+    /// The class as written.
+    pub raw: str
+}
+
+priv fn is_valid_named(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '%' || c == '-') { return false }
+    }
+    true
+}
+
+/// Each way class `input` reads as a utility the design system has: `bg-red-500` may be `bg`
+/// with `red-500`, or `bg-red` with `500`.
+pub fn tailwind.parse_candidate(input: str, ds: tailwind.DesignSystem) -> Vec<tailwind.Candidate> {
+    let out: Vec<tailwind.Candidate> = []
+    let raw_variants = tailwind.segment(input, ':')
+    let base = raw_variants[raw_variants.len() - 1].clone()
+    let variants: Vec<tailwind.Variant> = []
+    let i = raw_variants.len() - 1
+    while i > 0 {
+        i -= 1
+        let .Some(v) = tailwind.parse_variant(raw_variants[i], ds) else { return out }
+        variants.push(v)
+    }
+    let important = false
+    if base.ends_with("!") {
+        important = true
+        base = base[0..base.len() - 1].clone()
+    } else if base.starts_with("!") {
+        important = true
+        base = base[1..base.len()].clone()
+    }
+    if ds.has_utility(base, .Static) && !base.contains("[") {
+        out.push(tailwind.Candidate { base: .Static { root: base.clone() }, variants: variants.clone(), important, raw: input.clone() })
+    }
+    let parts = tailwind.segment(base, '/')
+    if parts.len() > 2 { return out }
+    let without = parts[0].clone()
+    let modifier_segment: Option<str> = if parts.len() == 2 { .Some(parts[1].clone()) } else { .None }
+    let modifier: Option<tailwind.Modifier> = .None
+    if modifier_segment is .Some(m) {
+        let .Some(parsed) = parse_modifier(m) else { return out }
+        modifier = .Some(parsed)
+    }
+    if without.starts_with("[") {
+        if !without.ends_with("]") { return out }
+        let c = if without.len() > 1 { without.byte(1) } else { 0u8 }
+        if c != '-' && !(c >= 'a' && c <= 'z') { return out }
+        let inner = without[1..without.len() - 1]
+        let idx = inner.find(":") catch { NotFound {} => return out }
+        if idx == 0 || idx == inner.len() - 1 { return out }
+        let property = inner[0..idx].clone()
+        let .Some(value) = tailwind.decode_valid_arbitrary(inner[idx + 1..inner.len()]) else { return out }
+        out.push(tailwind.Candidate { base: .Arbitrary { property, value, modifier }, variants, important, raw: input.clone() })
+        return out
+    }
+    let roots: Vec<(str, Option<str>)> = []
+    if without.ends_with("]") {
+        let idx = without.find("-[") catch { NotFound {} => return out }
+        let root = without[0..idx].clone()
+        if !ds.has_utility(root, .Functional) { return out }
+        roots.push((root, .Some(without[idx + 1..without.len()].clone())))
+    } else if without.ends_with(")") {
+        let idx = without.find("-(") catch { NotFound {} => return out }
+        let root = without[0..idx].clone()
+        if !ds.has_utility(root, .Functional) { return out }
+        let value = without[idx + 2..without.len() - 1].clone()
+        let vparts = tailwind.segment(value, ':')
+        let data_type: Option<str> = .None
+        if vparts.len() == 2 {
+            data_type = .Some(vparts[0].clone())
+            value = vparts[1].clone()
+        }
+        if !value.starts_with("--") { return out }
+        if !tailwind.is_valid_arbitrary(value) { return out }
+        let wrapped = match data_type { .Some(t) => "[${t}:var(${value})]", .None => "[var(${value})]" }
+        roots.push((root, .Some(wrapped)))
+    } else {
+        roots = find_roots(without, ds, false)
+    }
+    for (root, value) in roots {
+        let .Some(v) = value else {
+            out.push(tailwind.Candidate { base: .Functional { root: root.clone(), value: .None, modifier: modifier.clone() }, variants: variants.clone(), important, raw: input.clone() })
+            continue
+        }
+        let start = v.find("[") catch { NotFound {} => std.u64.MAX }
+        if start != std.u64.MAX {
+            if !v.ends_with("]") { return out }
+            let .Some(arb) = tailwind.decode_valid_arbitrary(v[start + 1..v.len() - 1]) else { continue }
+            let hint: Option<str> = .None
+            for j in 0..arb.len() {
+                let c = arb.byte(j)
+                if c == ':' {
+                    hint = .Some(arb[0..j].clone())
+                    arb = arb[j + 1..arb.len()].clone()
+                    break
+                }
+                if c == '-' || (c >= 'a' && c <= 'z') { continue }
+                break
+            }
+            if arb.is_empty() || arb.trim().is_empty() { continue }
+            if hint is .Some(h) { if h.is_empty() { continue } }
+            out.push(tailwind.Candidate { base: .Functional { root: root.clone(), value: .Some(.Arbitrary { data_type: hint, value: arb }), modifier: modifier.clone() }, variants: variants.clone(), important, raw: input.clone() })
+        } else {
+            let fraction: Option<str> = .None
+            if modifier_segment is .Some(m) {
+                if !(modifier is .Some(.Arbitrary { .. })) { fraction = .Some("${v}/${m}") }
+            }
+            if !is_valid_named(v) { continue }
+            out.push(tailwind.Candidate { base: .Functional { root: root.clone(), value: .Some(.Named { value: v.clone(), fraction }), modifier: modifier.clone() }, variants: variants.clone(), important, raw: input.clone() })
+        }
+    }
+    out
+}
+
+priv fn parse_modifier(m: str) -> Option<tailwind.Modifier> {
+    if m.starts_with("[") && m.ends_with("]") && m.len() >= 2 {
+        let .Some(v) = tailwind.decode_valid_arbitrary(m[1..m.len() - 1]) else { return .None }
+        if v.is_empty() || v.trim().is_empty() { return .None }
+        return .Some(.Arbitrary { value: v })
+    }
+    if m.starts_with("(") && m.ends_with(")") && m.len() >= 2 {
+        let inner = m[1..m.len() - 1]
+        if !inner.starts_with("--") { return .None }
+        if !tailwind.is_valid_arbitrary(inner) { return .None }
+        return .Some(.Arbitrary { value: tailwind.decode_arbitrary("var(${inner})") })
+    }
+    if !is_valid_named(m) { return .None }
+    .Some(.Named { value: m.clone() })
+}
+
+/// Variant `variant` read, if the design system has it.
+pub fn tailwind.parse_variant(variant: str, ds: tailwind.DesignSystem) -> Option<tailwind.Variant> {
+    if variant.starts_with("[") && variant.ends_with("]") && variant.len() >= 2 {
+        if variant.len() > 1 && variant.byte(1) == '@' && variant.contains("&") { return .None }
+        let .Some(sel) = tailwind.decode_valid_arbitrary(variant[1..variant.len() - 1]) else { return .None }
+        if sel.is_empty() || sel.trim().is_empty() { return .None }
+        let first = sel.byte(0)
+        let relative = first == '>' || first == '+' || first == '~'
+        if !relative && first != '@' && !sel.contains("&") { sel = "&:is(${sel})" }
+        return .Some(.Arbitrary { selector: sel, relative })
+    }
+    let parts = tailwind.segment(variant, '/')
+    if parts.len() > 2 { return .None }
+    let without = parts[0].clone()
+    let modifier: Option<str> = if parts.len() == 2 { .Some(parts[1].clone()) } else { .None }
+    for (r, val) in find_roots(without, ds, true) {
+        let root = r.clone()
+        let value = val.clone()
+        let .Some(kind) = ds.variant_kind(root) else { continue }
+        match kind {
+            .Static => {
+                if value.is_some() || modifier.is_some() { return .None }
+                return .Some(.Static { root })
+            },
+            .Functional => {
+                let parsed: Option<tailwind.Modifier> = .None
+                if modifier is .Some(m) {
+                    let .Some(p) = parse_modifier(m) else { return .None }
+                    parsed = .Some(p)
+                }
+                let .Some(v) = value else { return .Some(.Functional { root, value: .None, modifier: parsed }) }
+                if v.ends_with("]") {
+                    if !v.starts_with("[") { continue }
+                    let .Some(arb) = tailwind.decode_valid_arbitrary(v[1..v.len() - 1]) else { return .None }
+                    if arb.is_empty() || arb.trim().is_empty() { return .None }
+                    return .Some(.Functional { root, value: .Some(.Arbitrary { value: arb }), modifier: parsed })
+                }
+                if v.ends_with(")") {
+                    if !v.starts_with("(") { continue }
+                    let .Some(arb) = tailwind.decode_valid_arbitrary(v[1..v.len() - 1]) else { return .None }
+                    if arb.is_empty() || arb.trim().is_empty() { return .None }
+                    if !arb.starts_with("--") { return .None }
+                    return .Some(.Functional { root, value: .Some(.Arbitrary { value: "var(${arb})" }), modifier: parsed })
+                }
+                if !is_valid_named(v) { continue }
+                return .Some(.Functional { root, value: .Some(.Named { value: v }), modifier: parsed })
+            },
+            .Compound => {
+                let .Some(v) = value else { return .None }
+                let sub_text = v.clone()
+                let m = modifier.clone()
+                if m is .Some(mm) {
+                    if root == "not" || root == "has" || root == "in" {
+                        sub_text = "${v}/${mm}"
+                        m = .None
+                    }
+                }
+                let .Some(sub) = tailwind.parse_variant(sub_text, ds) else { return .None }
+                if !ds.compounds_with(root, sub) { return .None }
+                let parsed: Option<tailwind.Modifier> = .None
+                if m is .Some(mm) {
+                    let .Some(p) = parse_modifier(mm) else { return .None }
+                    parsed = .Some(p)
+                }
+                return .Some(.Compound { root, modifier: parsed, variant: Box.new(sub) })
+            },
+        }
+    }
+    .None
+}
+
+/// The ways `input` splits into a root the design system has and a value: the whole first, then
+/// at each dash from the last.
+priv fn find_roots(input: str, ds: tailwind.DesignSystem, variants: bool) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    if exists(ds, input, variants) { out.push((input.clone(), .None)) }
+    let idx = input.rfind("-") catch { NotFound {} => 0 }
+    while idx > 0 {
+        let root = input[0..idx]
+        if exists(ds, root, variants) {
+            let value = input[idx + 1..input.len()]
+            if value.is_empty() { break }
+            if root == "@" && exists(ds, "@", variants) && input.byte(idx) == '-' { break }
+            out.push((root.clone(), .Some(value.clone())))
+        }
+        let before = input[0..idx]
+        idx = before.rfind("-") catch { NotFound {} => 0 }
+    }
+    if input.starts_with("@") && exists(ds, "@", variants) { out.push(("@", .Some(input[1..input.len()].clone()))) }
+    out
+}
+
+priv fn exists(ds: tailwind.DesignSystem, root: str, variants: bool) -> bool {
+    if variants { ds.has_variant(root) } else { ds.has_utility(root, .Functional) }
+}
